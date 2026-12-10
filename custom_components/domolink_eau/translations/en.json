@@ -1,0 +1,72 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "DomoLink Eau — Postal Code",
+        "description": "Enter your 5-digit French postal code (e.g., 95880) to automatically detect your municipality, water utility provider, and official ARS water quality data.",
+        "data": {
+          "postal_code": "Postal code (5 digits)"
+        }
+      },
+      "commune": {
+        "title": "Select Municipality",
+        "description": "Multiple municipalities match this postal code. Please select yours:",
+        "data": {
+          "commune_code": "Municipality"
+        }
+      },
+      "provider": {
+        "title": "Detected Utility for {commune}",
+        "description": "Official distributor via Hub'Eau: **{distributor}** ({network}). Confirm the driver to use or select another manually:",
+        "data": {
+          "provider": "Utility / Mode"
+        }
+      },
+      "local_setup": {
+        "title": "ARS Quality & Local Meter ({commune})",
+        "description": "Official ARS water quality monitoring will be enabled. Optionally link an existing local Home Assistant water meter sensor (m³):",
+        "data": {
+          "local_index_entity": "Local water index sensor (optional)"
+        }
+      },
+      "credentials": {
+        "title": "Sign In — {provider}",
+        "description": "Enter your customer portal credentials for smart water meter readings in **{commune}**:",
+        "data": {
+          "username": "Email / Username",
+          "password": "Password"
+        }
+      },
+      "select_contract": {
+        "title": "Select Contract / Meter",
+        "description": "Multiple contracts were found on your account. Select the one to monitor:",
+        "data": {
+          "contract_id": "Contract"
+        }
+      }
+    },
+    "error": {
+      "invalid_postal_code": "Please enter a valid 5-digit French postal code.",
+      "commune_not_found": "No municipality found for this postal code.",
+      "invalid_auth": "Authentication failed: invalid portal credentials.",
+      "cannot_connect": "Unable to reach the water utility portal."
+    },
+    "abort": {
+      "already_configured": "This meter or municipality is already configured in DomoLink Eau."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "DomoLink Eau Options",
+        "description": "Configure estimated water price per m³, leak alert thresholds, and Energy Dashboard history import.",
+        "data": {
+          "price_per_m3": "Estimated price (€ / m³)",
+          "leak_daily_threshold_liters": "Daily leak alert threshold (Liters)",
+          "leak_ratio_vs_avg": "Spike alert ratio vs 14-day average",
+          "auto_import_stats": "Automatically import history into Energy Dashboard"
+        }
+      }
+    }
+  }
+}

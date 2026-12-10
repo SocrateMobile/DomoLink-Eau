@@ -1,0 +1,65 @@
+"""Driver factory for DomoLink Eau."""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+import aiohttp
+
+from ..const import (
+    CONF_LOCAL_ENTITY,
+    CONF_PASSWORD,
+    CONF_PROVIDER,
+    CONF_USERNAME,
+    PROVIDER_LOCAL,
+    PROVIDER_SAUR,
+    PROVIDER_SEDIF,
+    PROVIDER_SUEZ,
+    PROVIDER_VEOLIA,
+)
+from .base import BaseWaterDriver, WaterAuthError, WaterDriverError
+from .local_only import LocalOnlyDriver
+from .saur import SaurDriver
+from .sedif import SedifDriver
+from .suez import SuezDriver
+from .veolia import VeoliaDriver
+
+__all__ = [
+    "BaseWaterDriver",
+    "LocalOnlyDriver",
+    "SaurDriver",
+    "SedifDriver",
+    "SuezDriver",
+    "VeoliaDriver",
+    "WaterAuthError",
+    "WaterDriverError",
+    "create_water_driver",
+]
+
+
+def create_water_driver(
+    session: aiohttp.ClientSession,
+    config: Mapping[str, Any],
+    hass: Any = None,
+) -> BaseWaterDriver:
+    """Instantiate the water provider driver matching ConfigEntry data."""
+    provider = str(config.get(CONF_PROVIDER) or PROVIDER_LOCAL).lower()
+    username = str(config.get(CONF_USERNAME) or "").strip()
+    password = str(config.get(CONF_PASSWORD) or "")
+
+    if provider == PROVIDER_SEDIF:
+        return SedifDriver(session=session, username=username, password=password)
+    if provider == PROVIDER_VEOLIA:
+        return VeoliaDriver(session=session, username=username, password=password)
+    if provider == PROVIDER_SUEZ:
+        return SuezDriver(session=session, username=username, password=password)
+    if provider == PROVIDER_SAUR:
+        return SaurDriver(session=session, username=username, password=password)
+    if provider == PROVIDER_LOCAL:
+        return LocalOnlyDriver(
+            session=session,
+            local_entity_id=str(config.get(CONF_LOCAL_ENTITY) or ""),
+            hass=hass,
+        )
+
+    raise WaterDriverError(f"Unsupported water provider: {provider}")

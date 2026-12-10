@@ -1,0 +1,121 @@
+"""Unit tests for all 5 DomoLink Eau water drivers."""
+from __future__ import annotations
+
+import asyncio
+import json
+
+from custom_components.domolink_eau.drivers.local_only import LocalOnlyDriver
+from custom_components.domolink_eau.drivers.saur import SaurDriver
+from custom_components.domolink_eau.drivers.sedif import SedifDriver
+from custom_components.domolink_eau.drivers.suez import SuezDriver
+from custom_components.domolink_eau.drivers.veolia import VeoliaDriver
+from tests.conftest import FakeClientSession, FakeHttpResponse
+
+
+def test_sedif_aura_driver() -> None:
+    """Verify SEDIF (95880) Salesforce Aura login, contract listing, and daily consumption."""
+
+    def handler(method: str, url: str, kwargs: dict) -> FakeHttpResponse:
+        if url.endswith("/s/login/"):
+            return FakeHttpResponse(200, '{"fwuid":"fw123","APPLICATION@markup://siteforce:loginApp2":"app456"}')
+        if "aura.ApexAction.execute=1" in url:
+            body = str(kwargs.get("data"))
+            if "LightningLoginFormController" in body:
+                return FakeHttpResponse(
+                    200,
+                    'while(1);{"events":[{"attributes":{"values":{"url":"/s/frontdoor"}}}]}',
+                )
+            if "getActiveContracts" in body:
+                return FakeHttpResponse(
+                    200,
+                    json.dumps({"actions": [{"state": "SUCCESS", "returnValue": [{"id": "CTR_95880", "meterId": "M_001", "label": "Enghien"}]}]}),
+                )
+            if "getDailyConsumption" in body:
+                return FakeHttpResponse(
+                    200,
+                    json.dumps({
+                        "actions": [{
+                            "state": "SUCCESS",
+                            "returnValue": [
+                                {"date": "2026-12-07", "liters": 240, "indexM3": 142.240},
+                                {"date": "2026-12-08", "liters": 310, "indexM3": 142.550},
+                            ],
+                        }]
+                    }),
+                )
+        if "/s/frontdoor" in url:
+            return FakeHttpResponse(200, '{"csrfToken":"csrf_sedif_ok"}')
+        return FakeHttpResponse(404, {})
+
+    drv = SedifDriver(FakeClientSession(handler), "user@example.com", "secret")  # type: ignore[arg-type]
+    res = asyncio.run(drv.async_fetch_consumption())
+    assert res["contract_id"] == "CTR_95880"
+    assert res["index_m3"] == 142.550
+    assert len(res["history"]) == 2
+    assert res["history"][-1].liters == 310.0
+
+
+def test_veolia_driver() -> None:
+    """Verify Veolia national login and consumption normalization."""
+
+    def handler(method: str, url: str, kwargs: dict) -> FakeHttpResponse:
+        if url.endswith("/auth/login"):
+            return FakeHttpResponse(200, {"access_token": "veo_tok"})
+        if url.endswith("/contracts"):
+            return FakeHttpResponse(200, [{"id": "V1", "meterSerial": "VS1", "address": "Maison"}])
+        if "/contracts/V1/consumption" in url:
+            return FakeHttpResponse(200, {"price_per_m3": 4.45, "consumptions": [{"date": "2026-12-08", "liters": 195, "index_m3": 88.195}]})
+        return FakeHttpResponse(404, {})
+
+    drv = VeoliaDriver(FakeClientSession(handler), "u@ex.fr", "pw")  # type: ignore[arg-type]
+    res = asyncio.run(drv.async_fetch_consumption())
+    assert res["index_m3"] == 88.195
+    assert res["price_per_m3"] == 4.45
+
+
+def test_suez_toutsurmoneau_driver() -> None:
+    """Verify Suez PDS auto-discovery and statJournaliere parsing."""
+
+    def handler(method: str, url: str, kwargs: dict) -> FakeHttpResponse:
+        if "je-me-connecte" in url:
+            return FakeHttpResponse(200, "ok", cookies={"PHPSESSID": "suez_sess"})
+        if "historique-de-consommation-tr" in url:
+            return FakeHttpResponse(200, '<script>var id_PDS = "1234567890";</script>')
+        if "statJournaliere" in url:
+            return FakeHttpResponse(200, [["2026-12-08", 0.285, 310.285]])
+        return FakeHttpResponse(404, {})
+
+    drv = SuezDriver(FakeClientSession(handler), "u@ex.fr", "pw")  # type: ignore[arg-type]
+    res = asyncio.run(drv.async_fetch_consumption())
+    assert res["contract_id"] == "1234567890"
+    assert res["index_m3"] == 310.285
+    assert res["history"][0].liters == 285.0
+
+
+def test_saur_driver() -> None:
+    """Verify Saur B2C Azure API auth and weekly consumption parsing."""
+
+    def handler(method: str, url: str, kwargs: dict) -> FakeHttpResponse:
+        if url.endswith("/admin/v2/auth"):
+            return FakeHttpResponse(200, {"token": {"access_token": "saur_jwt"}, "defaultSectionId": "SEC_42"})
+        if "section_subscription/SEC_42/consumptions/weekly" in url:
+            return FakeHttpResponse(200, {"lastIndex": 55.4, "consumptions": [{"date": "2026-12-08", "value": 0.410}]})
+        return FakeHttpResponse(404, {})
+
+    drv = SaurDriver(FakeClientSession(handler), "u@ex.fr", "pw")  # type: ignore[arg-type]
+    res = asyncio.run(drv.async_fetch_consumption())
+    assert res["contract_id"] == "SEC_42"
+    assert res["index_m3"] == 55.4
+    assert res["history"][0].liters == 410.0
+
+
+def test_local_only_driver_reads_ha_sensor() -> None:
+    """Verify LocalOnlyDriver reads optional local HA sensor state safely."""
+    import types
+
+    hass = types.SimpleNamespace(
+        states=types.SimpleNamespace(get=lambda eid: types.SimpleNamespace(state="123,456") if eid == "sensor.water_pulse" else None)
+    )
+    drv = LocalOnlyDriver(FakeClientSession(lambda *a: FakeHttpResponse(200, {})), local_entity_id="sensor.water_pulse", hass=hass)  # type: ignore[arg-type]
+    res = asyncio.run(drv.async_fetch_consumption())
+    assert res["index_m3"] == 123.456

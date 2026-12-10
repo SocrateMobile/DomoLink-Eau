@@ -1,0 +1,19 @@
+{
+  "domain": "domolink_eau",
+  "name": "DomoLink Eau",
+  "codeowners": [
+    "@SocrateMobile"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http",
+    "recorder"
+  ],
+  "documentation": "https://github.com/SocrateMobile/DomoLink-Eau",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/SocrateMobile/DomoLink-Eau/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}

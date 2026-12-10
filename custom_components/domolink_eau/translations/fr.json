@@ -1,0 +1,72 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "DomoLink Eau — Code Postal",
+        "description": "Saisissez votre code postal français (ex: 95880) pour détecter automatiquement votre commune, votre distributeur d'eau et les analyses sanitaires ARS.",
+        "data": {
+          "postal_code": "Code postal (5 chiffres)"
+        }
+      },
+      "commune": {
+        "title": "Sélection de la commune",
+        "description": "Plusieurs communes correspondent à ce code postal. Sélectionnez la vôtre :",
+        "data": {
+          "commune_code": "Commune"
+        }
+      },
+      "provider": {
+        "title": "Prestataire détecté pour {commune}",
+        "description": "Distributeur officiel détecté via Hub'Eau : **{distributor}** ({network}). Confirmez le pilote à installer ou choisissez-en un autre manuellement :",
+        "data": {
+          "provider": "Prestataire / Mode"
+        }
+      },
+      "local_setup": {
+        "title": "Qualité ARS & Compteur Local ({commune})",
+        "description": "Les analyses officielles de qualité de l'eau (ARS / Hub'Eau) seront activées. Vous pouvez aussi lier optionnellement un capteur local d'index d'eau (m³) :",
+        "data": {
+          "local_index_entity": "Capteur d'index local (optionnel)"
+        }
+      },
+      "credentials": {
+        "title": "Connexion — {provider}",
+        "description": "Saisissez les identifiants de votre espace client pour la télérelève à **{commune}** :",
+        "data": {
+          "username": "Adresse e-mail / Identifiant",
+          "password": "Mot de passe"
+        }
+      },
+      "select_contract": {
+        "title": "Sélection du contrat / compteur",
+        "description": "Plusieurs contrats sont rattachés à votre compte client. Sélectionnez celui à superviser :",
+        "data": {
+          "contract_id": "Contrat"
+        }
+      }
+    },
+    "error": {
+      "invalid_postal_code": "Veuillez saisir un code postal français valide à 5 chiffres.",
+      "commune_not_found": "Aucune commune trouvée pour ce code postal.",
+      "invalid_auth": "Identifiants refusés par le portail du prestataire.",
+      "cannot_connect": "Impossible de joindre le portail du prestataire."
+    },
+    "abort": {
+      "already_configured": "Ce compteur ou cette commune est déjà configuré dans DomoLink Eau."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options DomoLink Eau",
+        "description": "Configurez le tarif estimatif du m³, les seuils de détection de fuite et l'import Dashboard Énergie.",
+        "data": {
+          "price_per_m3": "Tarif estimé (€ / m³)",
+          "leak_daily_threshold_liters": "Seuil alerte fuite journalier (Litres)",
+          "leak_ratio_vs_avg": "Ratio alerte pic vs moyenne 14j",
+          "auto_import_stats": "Importer automatiquement l'historique dans le Dashboard Énergie"
+        }
+      }
+    }
+  }
+}

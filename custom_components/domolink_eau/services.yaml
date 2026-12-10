@@ -1,0 +1,21 @@
+refresh:
+  name: Actualiser les relevés d'eau
+  description: Force une synchronisation de la télérelève et des analyses ARS Hub'Eau.
+  fields:
+    entry_id:
+      name: Entrée de configuration
+      description: Identifiant optionnel du compteur cible.
+      required: false
+      selector:
+        text:
+
+import_history:
+  name: Importer l'historique dans le Dashboard Énergie
+  description: Injecte l'historique journalier cumulé (m³) dans les statistiques long terme Home Assistant.
+  fields:
+    entry_id:
+      name: Entrée de configuration
+      description: Identifiant optionnel du compteur cible.
+      required: false
+      selector:
+        text:
