@@ -13,6 +13,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
     CARD_FILE_NAME,
+    CONF_SHOW_SIDEBAR_PANEL,
     DOMAIN,
     FRONTEND_URL_PATH,
     PANEL_FILE_NAME,
@@ -47,12 +48,22 @@ def _iter_coordinators(
     return items
 
 
-async def _async_register_frontend(hass: HomeAssistant) -> None:
-    """Register static frontend assets, admin-only sidebar panel, and Lovelace card."""
-    domain_data = hass.data.setdefault(DOMAIN, {})
-    if domain_data.get("static_registered") and domain_data.get("panel_registered"):
-        return
+def _is_sidebar_enabled(hass: HomeAssistant, entry: ConfigEntry | None = None) -> bool:
+    """Return True if at least one config entry has the sidebar panel enabled."""
+    config_entries_mgr = getattr(hass, "config_entries", None)
+    entries = config_entries_mgr.async_entries(DOMAIN) if config_entries_mgr else []
+    if entries:
+        return any(bool(e.options.get(CONF_SHOW_SIDEBAR_PANEL, True)) for e in entries)
+    if entry is not None:
+        return bool(entry.options.get(CONF_SHOW_SIDEBAR_PANEL, True))
+    return True
 
+
+async def async_sync_sidebar_panel(
+    hass: HomeAssistant, entry: ConfigEntry | None = None
+) -> None:
+    """Idempotently register or remove the DomoLink Eau admin-only sidebar panel."""
+    domain_data = hass.data.setdefault(DOMAIN, {})
     frontend_dir = os.path.join(os.path.dirname(__file__), "frontend")
     if not await hass.async_add_executor_job(os.path.isdir, frontend_dir):
         return
@@ -75,25 +86,37 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
                 )
             domain_data["static_registered"] = True
 
-        if not domain_data.get("panel_registered"):
-            frontend.async_register_built_in_panel(
-                hass,
-                component_name="custom",
-                sidebar_title=PANEL_TITLE,
-                sidebar_icon=PANEL_ICON,
-                frontend_url_path=PANEL_URL_PATH,
-                config={
-                    "_panel_custom": {
-                        "name": PANEL_NAME,
-                        "module_url": f"{FRONTEND_URL_PATH}/{PANEL_FILE_NAME}?v={VERSION}",
-                    }
-                },
-                require_admin=True,
-                update=True,
-            )
-            domain_data["panel_registered"] = True
+        if _is_sidebar_enabled(hass, entry):
+            if not domain_data.get("panel_registered"):
+                frontend.async_register_built_in_panel(
+                    hass,
+                    component_name="custom",
+                    sidebar_title=PANEL_TITLE,
+                    sidebar_icon=PANEL_ICON,
+                    frontend_url_path=PANEL_URL_PATH,
+                    config={
+                        "_panel_custom": {
+                            "name": PANEL_NAME,
+                            "module_url": f"{FRONTEND_URL_PATH}/{PANEL_FILE_NAME}?v={VERSION}",
+                        }
+                    },
+                    require_admin=True,
+                    update=True,
+                )
+                domain_data["panel_registered"] = True
+        else:
+            if domain_data.get("panel_registered"):
+                frontend.async_remove_panel(hass, PANEL_URL_PATH)
+                domain_data.pop("panel_registered", None)
     except Exception as err:
         _LOGGER.debug("DomoLink Eau frontend registration notice: %s", err)
+
+
+async def _async_register_frontend(
+    hass: HomeAssistant, entry: ConfigEntry | None = None
+) -> None:
+    """Register static frontend assets, admin-only sidebar panel, and Lovelace card."""
+    await async_sync_sidebar_panel(hass, entry)
 
 
 def _register_websocket_commands(hass: HomeAssistant) -> None:
@@ -207,6 +230,7 @@ def _register_services(hass: HomeAssistant) -> None:
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await async_sync_sidebar_panel(hass, entry)
     await hass.config_entries.async_reload(entry.entry_id)
 
 
@@ -220,7 +244,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_config_entry_first_refresh()
 
     hass.data[DOMAIN][entry.entry_id] = coordinator
-    await _async_register_frontend(hass)
+    await async_sync_sidebar_panel(hass, entry)
     _register_websocket_commands(hass)
     _register_services(hass)
 
@@ -234,4 +258,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+        if not _iter_coordinators(hass):
+            domain_data = hass.data.get(DOMAIN, {})
+            if domain_data.get("panel_registered"):
+                try:
+                    from homeassistant.components import frontend
+
+                    frontend.async_remove_panel(hass, PANEL_URL_PATH)
+                except Exception:
+                    pass
+                domain_data.pop("panel_registered", None)
     return unload_ok

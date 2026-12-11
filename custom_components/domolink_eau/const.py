@@ -3,12 +3,13 @@ from __future__ import annotations
 
 DOMAIN = "domolink_eau"
 NAME = "DomoLink Eau"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 PLATFORMS: list[str] = [
     "sensor",
     "binary_sensor",
     "button",
+    "switch",
 ]
 
 # Water Providers
@@ -61,6 +62,7 @@ CONF_PRICE_PER_M3 = "price_per_m3"
 CONF_LEAK_THRESHOLD_L = "leak_daily_threshold_liters"
 CONF_LEAK_RATIO = "leak_ratio_vs_avg"
 CONF_AUTO_IMPORT_STATS = "auto_import_stats"
+CONF_SHOW_SIDEBAR_PANEL = "show_sidebar_panel"
 
 DEFAULT_PRICE_PER_M3 = 4.20
 DEFAULT_LEAK_THRESHOLD_L = 800.0

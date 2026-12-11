@@ -31,6 +31,7 @@ from .const import (
     CONF_POSTAL_CODE,
     CONF_PRICE_PER_M3,
     CONF_PROVIDER,
+    CONF_SHOW_SIDEBAR_PANEL,
     CONF_USERNAME,
     DEFAULT_AUTO_IMPORT_STATS,
     DEFAULT_LEAK_RATIO,
@@ -292,6 +293,10 @@ class DomoLinkEauOptionsFlow(config_entries.OptionsFlow):
         opts = self.config_entry.options or {}
         schema = vol.Schema(
             {
+                vol.Optional(
+                    CONF_SHOW_SIDEBAR_PANEL,
+                    default=bool(opts.get(CONF_SHOW_SIDEBAR_PANEL, True)),
+                ): bool,
                 vol.Required(
                     CONF_PRICE_PER_M3,
                     default=float(opts.get(CONF_PRICE_PER_M3, DEFAULT_PRICE_PER_M3)),

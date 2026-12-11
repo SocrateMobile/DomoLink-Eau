@@ -61,6 +61,7 @@
         "title": "DomoLink Eau Options",
         "description": "Configure estimated water price per m³, leak alert thresholds, and Energy Dashboard history import.",
         "data": {
+          "show_sidebar_panel": "Show panel in sidebar",
           "price_per_m3": "Estimated price (€ / m³)",
           "leak_daily_threshold_liters": "Daily leak alert threshold (Liters)",
           "leak_ratio_vs_avg": "Spike alert ratio vs 14-day average",

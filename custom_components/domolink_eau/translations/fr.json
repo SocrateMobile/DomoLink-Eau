@@ -61,6 +61,7 @@
         "title": "Options DomoLink Eau",
         "description": "Configurez le tarif estimatif du m³, les seuils de détection de fuite et l'import Dashboard Énergie.",
         "data": {
+          "show_sidebar_panel": "Afficher le panneau dans la barre latérale",
           "price_per_m3": "Tarif estimé (€ / m³)",
           "leak_daily_threshold_liters": "Seuil alerte fuite journalier (Litres)",
           "leak_ratio_vs_avg": "Ratio alerte pic vs moyenne 14j",
