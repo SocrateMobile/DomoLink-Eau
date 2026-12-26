@@ -11,6 +11,7 @@ from ..const import (
     CONF_PASSWORD,
     CONF_PROVIDER,
     CONF_USERNAME,
+    CONF_VEOLIA_PORTAL,
     PROVIDER_LOCAL,
     PROVIDER_SAUR,
     PROVIDER_SEDIF,
@@ -50,7 +51,12 @@ def create_water_driver(
     if provider == PROVIDER_SEDIF:
         return SedifDriver(session=session, username=username, password=password)
     if provider == PROVIDER_VEOLIA:
-        return VeoliaDriver(session=session, username=username, password=password)
+        return VeoliaDriver(
+            session=session,
+            username=username,
+            password=password,
+            portal_url=str(config.get(CONF_VEOLIA_PORTAL) or ""),
+        )
     if provider == PROVIDER_SUEZ:
         return SuezDriver(session=session, username=username, password=password)
     if provider == PROVIDER_SAUR:

@@ -1,9 +1,12 @@
-"""Veolia Eau France (eau.veolia.fr) async driver."""
+"""Veolia Eau France & delegated regional portals (*.monespace.eau.veolia.fr) async driver."""
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import logging
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -11,11 +14,167 @@ from ..const import PROVIDER_VEOLIA
 from ..models import WaterDailyPoint
 from .base import BaseWaterDriver, WaterAuthError, WaterDriverError, safe_float
 
-VEOLIA_API_BASE = "https://www.eau.veolia.fr/api/v1"
+_LOGGER = logging.getLogger(__name__)
+
+VEOLIA_COGNITO_URL = "https://cognito-idp.eu-west-3.amazonaws.com"
+VEOLIA_DEFAULT_BACKEND = "https://prd-ael-sirius-backend.istefr.fr"
+VEOLIA_REFCOMMUNES_URL = "https://prd-ael-sirius-refcommunes.istefr.fr/communes-nationales"
+VEOLIA_DEFAULT_PORTAL = "eau.veolia.fr"
+VEOLIA_TYPE_FRONT = "WEB_ORDINATEUR"
+
+_BROWSER_UA = (
+    "Mozilla/5.0 (X11; Linux x86_64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/140.0.0.0 Safari/537.36"
+)
+
+
+@dataclass(frozen=True)
+class VeoliaPortalConfig:
+    """Cognito client and Sirius backend metadata for a Veolia regional portal."""
+
+    hostname: str
+    label: str
+    client_id: str
+    backend_url: str = VEOLIA_DEFAULT_BACKEND
+
+
+VEOLIA_PORTALS: dict[str, VeoliaPortalConfig] = {
+    "eau.veolia.fr": VeoliaPortalConfig(
+        hostname="eau.veolia.fr",
+        label="Veolia Eau France (eau.veolia.fr — portail national)",
+        client_id="3kghade1fg54739kj8pkbova8j",
+    ),
+    "eaudelacall.monespace.eau.veolia.fr": VeoliaPortalConfig(
+        hostname="eaudelacall.monespace.eau.veolia.fr",
+        label="Calleo — Eau de la CALL (eaudelacall.monespace.eau.veolia.fr)",
+        client_id="60di3vchcr6e5mk8iolbm14pn9",
+    ),
+    "eaudetm.monespace.eau.veolia.fr": VeoliaPortalConfig(
+        hostname="eaudetm.monespace.eau.veolia.fr",
+        label="Eau de Toulouse Métropole (eaudetm.monespace.eau.veolia.fr)",
+        client_id="19bjc8ldefie683n889iiubjc8",
+    ),
+    "atlantic-eau.monespace.eau.veolia.fr": VeoliaPortalConfig(
+        hostname="atlantic-eau.monespace.eau.veolia.fr",
+        label="Atlantic'eau — Loire-Atlantique (atlantic-eau.monespace.eau.veolia.fr)",
+        client_id="91a3v5b3pef8cjbb3s0pdrnm2",
+    ),
+    "valyo.monespace.eau.veolia.fr": VeoliaPortalConfig(
+        hostname="valyo.monespace.eau.veolia.fr",
+        label="Valyo (valyo.monespace.eau.veolia.fr)",
+        client_id="r8eglfhksjhp6v1b0qehbb375",
+    ),
+    "odici.monespace.eau.veolia.fr": VeoliaPortalConfig(
+        hostname="odici.monespace.eau.veolia.fr",
+        label="Odici (odici.monespace.eau.veolia.fr)",
+        client_id="3nf1o8d5bdf243l71m4gb60bg0",
+    ),
+    "eaux-de-dinan.monespace.eau.veolia.fr": VeoliaPortalConfig(
+        hostname="eaux-de-dinan.monespace.eau.veolia.fr",
+        label="Eaux de Dinan (eaux-de-dinan.monespace.eau.veolia.fr)",
+        client_id="60ou1e3jfbtfo5a5duucf6vu64",
+    ),
+    "sobass.monespace.eau.veolia.fr": VeoliaPortalConfig(
+        hostname="sobass.monespace.eau.veolia.fr",
+        label="SOBASS — Bassin d'Arcachon Sud (sobass.monespace.eau.veolia.fr)",
+        client_id="433kr2k9n661mnvr0io3g3a3vb",
+    ),
+    "nantes-metropole.monespace.eau.veolia.fr": VeoliaPortalConfig(
+        hostname="nantes-metropole.monespace.eau.veolia.fr",
+        label="Nantes Métropole (nantes-metropole.monespace.eau.veolia.fr)",
+        client_id="5a4d8q7puddbgli4d2t62f5rh2",
+    ),
+    "vendee-eau.monespace.eau.veolia.fr": VeoliaPortalConfig(
+        hostname="vendee-eau.monespace.eau.veolia.fr",
+        label="Vendée Eau (vendee-eau.monespace.eau.veolia.fr)",
+        client_id="55q97ufu391iajd22q9ed5qabe",
+    ),
+    "eauducoquelicot.monespace.eau.veolia.fr": VeoliaPortalConfig(
+        hostname="eauducoquelicot.monespace.eau.veolia.fr",
+        label="Eau du Coquelicot (eauducoquelicot.monespace.eau.veolia.fr)",
+        client_id="690v5rk3r5mmo4830quptunplf",
+    ),
+    "smaep-ouest-briard.monespace.eau.veolia.fr": VeoliaPortalConfig(
+        hostname="smaep-ouest-briard.monespace.eau.veolia.fr",
+        label="SMAEP Ouest Briard (smaep-ouest-briard.monespace.eau.veolia.fr)",
+        client_id="4bdk3i8pq1ibpva1cahdsgbigm",
+    ),
+    "cmono.monespace.eau.veolia.fr": VeoliaPortalConfig(
+        hostname="cmono.monespace.eau.veolia.fr",
+        label="Cmono (cmono.monespace.eau.veolia.fr)",
+        client_id="6vut9c2gvaeoeaf9ac7dr0i3jn",
+    ),
+    "www.ea-pm.fr": VeoliaPortalConfig(
+        hostname="www.ea-pm.fr",
+        label="Eau de Perpignan Méditerranée Métropole (www.ea-pm.fr)",
+        client_id="54e8dri103e65defj6p67eolli",
+        backend_url="https://prd-ael-sirius-pmm-backend.istefr.fr",
+    ),
+}
+
+
+def normalize_veolia_portal(portal_url: str | None) -> str:
+    """Normalize a portal URL or hostname to a canonical Veolia portal key."""
+    raw = str(portal_url or "").strip().lower()
+    if not raw:
+        return VEOLIA_DEFAULT_PORTAL
+    if "://" in raw:
+        host = (urlsplit(raw).hostname or "").lower()
+    else:
+        host = raw.split("/", 1)[0].strip()
+    if host.startswith("www.") and host != "www.ea-pm.fr":
+        host = host[4:]
+    return host or VEOLIA_DEFAULT_PORTAL
+
+
+def get_veolia_portal(portal_url: str | None) -> VeoliaPortalConfig:
+    """Return portal configuration for a Veolia hostname (fallback to national portal)."""
+    host = normalize_veolia_portal(portal_url)
+    return VEOLIA_PORTALS.get(host, VEOLIA_PORTALS[VEOLIA_DEFAULT_PORTAL])
+
+
+async def async_resolve_veolia_portal(
+    session: aiohttp.ClientSession,
+    commune_name: str,
+) -> str:
+    """Resolve a French commune name to its Veolia portal hostname via Veolia refcommunes API."""
+    query = str(commune_name or "").strip()
+    if not query:
+        return VEOLIA_DEFAULT_PORTAL
+    try:
+        async with session.get(
+            VEOLIA_REFCOMMUNES_URL,
+            params={"q": query},
+            headers={"User-Agent": _BROWSER_UA, "Accept": "application/json"},
+            timeout=aiohttp.ClientTimeout(total=10),
+        ) as resp:
+            if resp.status != 200:
+                return VEOLIA_DEFAULT_PORTAL
+            entries = await resp.json(content_type=None)
+    except Exception as err:
+        _LOGGER.debug("Veolia refcommunes lookup failed for %s: %s", query, err)
+        return VEOLIA_DEFAULT_PORTAL
+
+    if not isinstance(entries, list):
+        return VEOLIA_DEFAULT_PORTAL
+
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        status = str(entry.get("type_commune") or "").upper()
+        if status == "REDIRIGE":
+            redir = str(entry.get("url_redirection") or "").strip()
+            host = normalize_veolia_portal(redir)
+            if host in VEOLIA_PORTALS:
+                return host
+        elif status == "NON_REDIRIGE":
+            return VEOLIA_DEFAULT_PORTAL
+    return VEOLIA_DEFAULT_PORTAL
 
 
 class VeoliaDriver(BaseWaterDriver):
-    """Async driver for Veolia Eau France customer portal."""
+    """Async driver for Veolia Eau France & delegated *.monespace.eau.veolia.fr portals."""
 
     provider = PROVIDER_VEOLIA
 
@@ -24,51 +183,118 @@ class VeoliaDriver(BaseWaterDriver):
         session: aiohttp.ClientSession,
         username: str = "",
         password: str = "",
+        portal_url: str | None = None,
     ) -> None:
         super().__init__(session, username=username, password=password)
+        self._portal = get_veolia_portal(portal_url)
         self._token: str | None = None
+        self._refresh_token: str | None = None
+        self._token_exp: float = 0.0
         self._auth_lock = asyncio.Lock()
 
+    @property
+    def portal(self) -> VeoliaPortalConfig:
+        """Return the resolved Veolia portal configuration."""
+        return self._portal
+
+    async def _cognito_initiate_auth(self, payload: dict[str, Any]) -> dict[str, Any]:
+        headers = {
+            "User-Agent": _BROWSER_UA,
+            "Accept": "*/*",
+            "Content-Type": "application/x-amz-json-1.1",
+            "x-amz-target": "AWSCognitoIdentityProviderService.InitiateAuth",
+        }
+        try:
+            async with self._session.post(
+                VEOLIA_COGNITO_URL,
+                json=payload,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=15),
+            ) as resp:
+                data = await resp.json(content_type=None)
+                if resp.status != 200:
+                    err_type = str((data or {}).get("__type", "")).rsplit("#", 1)[-1]
+                    msg = str((data or {}).get("message") or f"HTTP {resp.status}")
+                    if err_type in ("NotAuthorizedException", "UserNotFoundException") or resp.status in (401, 403):
+                        raise WaterAuthError(f"Veolia ({self._portal.hostname}) rejected credentials: {msg}")
+                    raise WaterDriverError(f"Veolia Cognito error ({self._portal.hostname}): {msg}")
+        except (WaterAuthError, WaterDriverError):
+            raise
+        except Exception as err:
+            raise WaterDriverError(f"Veolia Cognito request error: {err}") from err
+
+        if not isinstance(data, dict):
+            raise WaterDriverError("Veolia Cognito returned empty response")
+        if data.get("ChallengeName"):
+            raise WaterAuthError(
+                f"Veolia ({self._portal.hostname}) requested MFA challenge ({data.get('ChallengeName')})"
+            )
+        auth_res = data.get("AuthenticationResult")
+        if not isinstance(auth_res, dict) or not auth_res.get("AccessToken"):
+            raise WaterAuthError("Veolia Cognito returned no access token")
+        return auth_res
+
     async def async_authenticate(self) -> None:
-        """Authenticate against eau.veolia.fr API."""
+        """Authenticate against Veolia AWS Cognito (eu-west-3) for the selected portal."""
         if not self.username or not self.password:
             raise WaterAuthError("Veolia email and password are required")
 
         async with self._auth_lock:
-            try:
-                async with self._session.post(
-                    f"{VEOLIA_API_BASE}/auth/login",
-                    json={"username": self.username, "password": self.password},
-                    timeout=aiohttp.ClientTimeout(total=15),
-                ) as resp:
-                    if resp.status in (401, 403):
-                        raise WaterAuthError("Veolia rejected email or password")
-                    if resp.status >= 400:
-                        raise WaterDriverError(f"Veolia auth HTTP {resp.status}")
-                    data = await resp.json(content_type=None)
-            except (WaterAuthError, WaterDriverError):
-                raise
-            except Exception as err:
-                raise WaterDriverError(f"Veolia auth error: {err}") from err
+            auth_res: dict[str, Any] | None = None
+            if self._refresh_token:
+                try:
+                    auth_res = await self._cognito_initiate_auth(
+                        {
+                            "ClientId": self._portal.client_id,
+                            "AuthFlow": "REFRESH_TOKEN_AUTH",
+                            "AuthParameters": {"REFRESH_TOKEN": self._refresh_token},
+                        }
+                    )
+                except WaterAuthError:
+                    self._refresh_token = None
 
-            tok = str((data or {}).get("access_token") or (data or {}).get("token") or "")
-            if not tok:
-                raise WaterAuthError("Veolia login returned no access token")
-            self._token = tok
+            if auth_res is None:
+                auth_res = await self._cognito_initiate_auth(
+                    {
+                        "ClientId": self._portal.client_id,
+                        "AuthFlow": "USER_PASSWORD_AUTH",
+                        "AuthParameters": {
+                            "USERNAME": self.username,
+                            "PASSWORD": self.password,
+                        },
+                    }
+                )
 
-    async def _get(self, path: str, params: dict[str, str] | None = None, *, retry_auth: bool = True) -> Any:
-        if not self._token:
+            self._token = str(auth_res["AccessToken"])
+            if auth_res.get("RefreshToken"):
+                self._refresh_token = str(auth_res["RefreshToken"])
+            expires_in = int(auth_res.get("ExpiresIn") or 3600)
+            self._token_exp = datetime.now(timezone.utc).timestamp() + max(60, expires_in - 60)
+
+    async def _get(
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        *,
+        retry_auth: bool = True,
+    ) -> Any:
+        if not self._token or datetime.now(timezone.utc).timestamp() >= self._token_exp:
             await self.async_authenticate()
 
-        headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
+        headers = {
+            "User-Agent": _BROWSER_UA,
+            "Authorization": f"Bearer {self._token}",
+            "Accept": "application/json",
+        }
+        url = f"{self._portal.backend_url}/{path.lstrip('/')}"
         try:
             async with self._session.get(
-                f"{VEOLIA_API_BASE}/{path.lstrip('/')}",
+                url,
                 params=params,
                 headers=headers,
                 timeout=aiohttp.ClientTimeout(total=15),
             ) as resp:
-                if resp.status == 401 and retry_auth:
+                if resp.status in (401, 403) and retry_auth:
                     self._token = None
                     await self.async_authenticate()
                     return await self._get(path, params=params, retry_auth=False)
@@ -83,29 +309,38 @@ class VeoliaDriver(BaseWaterDriver):
             raise WaterDriverError(f"Veolia request failed on {path}: {err}") from err
 
     async def async_list_contracts(self) -> list[dict[str, str]]:
-        """List contracts linked to the Veolia customer account."""
-        data = await self._get("contracts")
-        raw_list = data if isinstance(data, list) else (data.get("contracts") if isinstance(data, dict) else []) or []
+        """List contracts linked to the Veolia Sirius customer account."""
+        data = await self._get("espace-client", params={"type-front": VEOLIA_TYPE_FRONT})
         contracts: list[dict[str, str]] = []
-        for it in raw_list:
-            if not isinstance(it, dict):
+        if not isinstance(data, dict):
+            return contracts
+
+        for contact in data.get("contacts") or []:
+            if not isinstance(contact, dict):
                 continue
-            cid = str(it.get("id") or it.get("contractId") or "").strip()
-            if not cid:
-                continue
-            contracts.append(
-                {
-                    "id": cid,
-                    "label": str(it.get("address") or it.get("label") or f"Contrat Veolia {cid}"),
-                    "meter_id": str(it.get("meterSerial") or it.get("meterId") or ""),
-                }
-            )
+            for tiers in contact.get("tiers") or []:
+                if not isinstance(tiers, dict):
+                    continue
+                for abo in tiers.get("abonnements") or []:
+                    if not isinstance(abo, dict):
+                        continue
+                    cid = str(abo.get("id_abonnement") or "").strip()
+                    if not cid:
+                        continue
+                    addr = str(abo.get("adresse_de_branchement") or abo.get("libelle_contrat") or "").strip()
+                    contracts.append(
+                        {
+                            "id": cid,
+                            "label": addr or f"Contrat Veolia {cid}",
+                            "meter_id": str(abo.get("numero_compteur") or ""),
+                        }
+                    )
         return contracts
 
     async def async_fetch_consumption(
         self, contract_id: str | None = None, days: int = 90
     ) -> dict[str, Any]:
-        """Fetch Veolia daily consumption history."""
+        """Fetch Veolia daily consumption history via Sirius backend."""
         cid = contract_id
         meter_id: str | None = None
         if not cid:
@@ -113,44 +348,81 @@ class VeoliaDriver(BaseWaterDriver):
             if contracts:
                 cid = contracts[0]["id"]
                 meter_id = contracts[0].get("meter_id") or None
+        if not cid:
+            raise WaterDriverError("No Veolia subscription contract found")
 
-        end_dt = datetime.now(timezone.utc).date()
-        start_dt = end_dt - timedelta(days=days)
-        data = await self._get(
-            f"contracts/{cid}/consumption",
-            params={"start": start_dt.isoformat(), "end": end_dt.isoformat(), "granularity": "day"},
-        )
-        rows = data if isinstance(data, list) else (data.get("consumptions") if isinstance(data, dict) else []) or []
-        history: list[WaterDailyPoint] = []
-        latest_index: float | None = None
+        facturation = await self._get(f"abonnements/{cid}/facturation")
+        fact_dict = facturation if isinstance(facturation, dict) else {}
+        numero_pds = str(fact_dict.get("numero_pds") or "").strip()
+        date_debut = str(fact_dict.get("date_debut_abonnement") or "").strip()
+        latest_index = safe_float(fact_dict.get("dernier_index_releve"))
+        last_reading_date = str(fact_dict.get("date_index_releve") or "")[:10] or None
 
-        for r in rows:
-            if not isinstance(r, dict):
-                continue
-            dt_str = str(r.get("date") or r.get("timestamp") or "")[:10]
-            if not dt_str:
-                continue
-            liters = safe_float(r.get("liters"))
-            if liters is None:
-                m3 = safe_float(r.get("volume_m3") or r.get("value"))
-                liters = m3 * 1000.0 if m3 is not None else 0.0
-            idx = safe_float(r.get("index_m3") or r.get("index"))
-            if idx is not None:
-                latest_index = idx
-            history.append(
-                WaterDailyPoint(
-                    date=dt_str,
-                    liters=round(liters, 1),
-                    index_m3=idx,
-                    estimated=bool(r.get("estimated", False)),
-                )
-            )
+        history_by_date: dict[str, WaterDailyPoint] = {}
+        if numero_pds and date_debut:
+            today = datetime.now(timezone.utc).date()
+            start_dt = today - timedelta(days=max(1, days))
+            months_to_fetch: list[tuple[int, int]] = []
+            cur_y, cur_m = start_dt.year, start_dt.month
+            while (cur_y, cur_m) <= (today.year, today.month):
+                months_to_fetch.append((cur_y, cur_m))
+                cur_m += 1
+                if cur_m > 12:
+                    cur_m = 1
+                    cur_y += 1
+
+            for yr, mo in months_to_fetch:
+                try:
+                    rows = await self._get(
+                        f"consommations/{cid}/journalieres",
+                        params={
+                            "annee": yr,
+                            "mois": mo,
+                            "numero-pds": numero_pds,
+                            "date-debut-abonnement": date_debut,
+                        },
+                    )
+                except WaterDriverError as err:
+                    _LOGGER.debug("Veolia daily fetch %s-%02d skipped: %s", yr, mo, err)
+                    continue
+
+                if not isinstance(rows, list):
+                    continue
+                for r in rows:
+                    if not isinstance(r, dict):
+                        continue
+                    dt_str = str(r.get("dateReleve") or r.get("date") or r.get("jour") or "")[:10]
+                    if not dt_str:
+                        continue
+                    liters = safe_float(r.get("volumeLitre") or r.get("liters") or r.get("consommationLitre"))
+                    if liters is None:
+                        m3 = safe_float(
+                            r.get("volume")
+                            or r.get("consommation")
+                            or r.get("volume_m3")
+                            or r.get("value")
+                        )
+                        liters = m3 * 1000.0 if m3 is not None else 0.0
+                    idx = safe_float(r.get("index") or r.get("indexReleve") or r.get("index_m3"))
+                    if idx is not None:
+                        latest_index = idx
+                    history_by_date[dt_str] = WaterDailyPoint(
+                        date=dt_str,
+                        liters=round(liters, 1),
+                        index_m3=idx,
+                        estimated=str(r.get("typeReleve") or "").lower() in ("estime", "estimated")
+                        or bool(r.get("estimated", False)),
+                    )
+
+        history = sorted(history_by_date.values(), key=lambda p: p.date)
+        if history and not last_reading_date:
+            last_reading_date = history[-1].date
 
         return {
             "contract_id": cid,
             "meter_id": meter_id,
             "index_m3": latest_index,
-            "last_reading_date": history[-1].date if history else None,
-            "price_per_m3": safe_float(data.get("price_per_m3") if isinstance(data, dict) else None),
-            "history": sorted(history, key=lambda p: p.date),
+            "last_reading_date": last_reading_date,
+            "price_per_m3": None,
+            "history": history,
         }

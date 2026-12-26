@@ -33,6 +33,7 @@
         "title": "Connexion — {provider}",
         "description": "Saisissez les identifiants de votre espace client pour la télérelève à **{commune}** :",
         "data": {
+          "veolia_portal": "Portail Veolia / Régie déléguée",
           "username": "Adresse e-mail / Identifiant",
           "password": "Mot de passe"
         }

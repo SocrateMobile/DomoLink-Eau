@@ -56,21 +56,75 @@ def test_sedif_aura_driver() -> None:
 
 
 def test_veolia_driver() -> None:
-    """Verify Veolia national login and consumption normalization."""
+    """Verify Veolia Cognito + Sirius login & consumption on Calleo regional portal."""
+    from custom_components.domolink_eau.drivers.veolia import (
+        async_resolve_veolia_portal,
+    )
+
+    seen_client_ids: list[str] = []
 
     def handler(method: str, url: str, kwargs: dict) -> FakeHttpResponse:
-        if url.endswith("/auth/login"):
-            return FakeHttpResponse(200, {"access_token": "veo_tok"})
-        if url.endswith("/contracts"):
-            return FakeHttpResponse(200, [{"id": "V1", "meterSerial": "VS1", "address": "Maison"}])
-        if "/contracts/V1/consumption" in url:
-            return FakeHttpResponse(200, {"price_per_m3": 4.45, "consumptions": [{"date": "2026-12-08", "liters": 195, "index_m3": 88.195}]})
+        if "communes-nationales" in url:
+            return FakeHttpResponse(
+                200,
+                [{"type_commune": "REDIRIGE", "url_redirection": "https://eaudelacall.monespace.eau.veolia.fr/"}],
+            )
+        if "cognito-idp.eu-west-3.amazonaws.com" in url:
+            seen_client_ids.append((kwargs.get("json") or {}).get("ClientId", ""))
+            return FakeHttpResponse(
+                200,
+                {"AuthenticationResult": {"AccessToken": "veo_jwt", "RefreshToken": "veo_ref", "ExpiresIn": 3600}},
+            )
+        if "/espace-client" in url:
+            return FakeHttpResponse(
+                200,
+                {
+                    "contacts": [
+                        {
+                            "id_contact": "C1",
+                            "tiers": [
+                                {
+                                    "id": "T1",
+                                    "abonnements": [
+                                        {
+                                            "id_abonnement": "ABO_CALL_1",
+                                            "numero_compteur": "CALL_MTR_1",
+                                            "adresse_de_branchement": "Lens (Calleo)",
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ]
+                },
+            )
+        if "/abonnements/ABO_CALL_1/facturation" in url:
+            return FakeHttpResponse(
+                200,
+                {
+                    "numero_pds": "PDS_62",
+                    "date_debut_abonnement": "2024-01-01",
+                    "dernier_index_releve": 88.0,
+                    "date_index_releve": "2026-12-08",
+                },
+            )
+        if "/consommations/ABO_CALL_1/journalieres" in url:
+            return FakeHttpResponse(
+                200,
+                [{"dateReleve": "2026-12-08", "volumeLitre": 195, "index": 88.195, "typeReleve": "REEL"}],
+            )
         return FakeHttpResponse(404, {})
 
-    drv = VeoliaDriver(FakeClientSession(handler), "u@ex.fr", "pw")  # type: ignore[arg-type]
-    res = asyncio.run(drv.async_fetch_consumption())
+    sess = FakeClientSession(handler)
+    resolved = asyncio.run(async_resolve_veolia_portal(sess, "Lens"))  # type: ignore[arg-type]
+    assert resolved == "eaudelacall.monespace.eau.veolia.fr"
+
+    drv = VeoliaDriver(sess, "u@ex.fr", "pw", portal_url="https://eaudelacall.monespace.eau.veolia.fr/")  # type: ignore[arg-type]
+    res = asyncio.run(drv.async_fetch_consumption(days=7))
+    assert seen_client_ids == ["60di3vchcr6e5mk8iolbm14pn9"]
+    assert res["contract_id"] == "ABO_CALL_1"
     assert res["index_m3"] == 88.195
-    assert res["price_per_m3"] == 4.45
+    assert res["history"][-1].liters == 195.0
 
 
 def test_suez_toutsurmoneau_driver() -> None:

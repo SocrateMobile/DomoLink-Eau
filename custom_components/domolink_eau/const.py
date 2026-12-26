@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "domolink_eau"
 NAME = "DomoLink Eau"
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 PLATFORMS: list[str] = [
     "sensor",
@@ -21,7 +21,7 @@ PROVIDER_LOCAL = "local_only"
 
 SUPPORTED_PROVIDERS: dict[str, str] = {
     PROVIDER_SEDIF: "SEDIF — L'Eau d'Île-de-France (Franciliane)",
-    PROVIDER_VEOLIA: "Veolia Eau France (eau.veolia.fr)",
+    PROVIDER_VEOLIA: "Veolia Eau France & régies déléguées (Calleo, Toulouse, Atlantic'eau…)",
     PROVIDER_SUEZ: "Suez — Tout Sur Mon Eau",
     PROVIDER_SAUR: "Saur (mon-espace.saurclient.fr)",
     PROVIDER_LOCAL: "Qualité ARS seule / Compteur local HA",
@@ -56,6 +56,7 @@ CONF_PASSWORD = "password"
 CONF_CONTRACT_ID = "contract_id"
 CONF_METER_ID = "meter_id"
 CONF_LOCAL_ENTITY = "local_index_entity"
+CONF_VEOLIA_PORTAL = "veolia_portal"
 
 # Options Keys
 CONF_PRICE_PER_M3 = "price_per_m3"

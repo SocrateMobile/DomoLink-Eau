@@ -33,12 +33,14 @@ from .const import (
     CONF_PROVIDER,
     CONF_SHOW_SIDEBAR_PANEL,
     CONF_USERNAME,
+    CONF_VEOLIA_PORTAL,
     DEFAULT_AUTO_IMPORT_STATS,
     DEFAULT_LEAK_RATIO,
     DEFAULT_LEAK_THRESHOLD_L,
     DEFAULT_PRICE_PER_M3,
     DOMAIN,
     PROVIDER_LOCAL,
+    PROVIDER_VEOLIA,
     SUPPORTED_PROVIDERS,
 )
 from .discovery import (
@@ -48,6 +50,12 @@ from .discovery import (
     async_lookup_communes,
 )
 from .drivers import WaterAuthError, WaterDriverError, create_water_driver
+from .drivers.veolia import (
+    VEOLIA_DEFAULT_PORTAL,
+    VEOLIA_PORTALS,
+    async_resolve_veolia_portal,
+    normalize_veolia_portal,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -198,6 +206,10 @@ class DomoLinkEauConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             self._draft[CONF_USERNAME] = str(user_input.get(CONF_USERNAME) or "").strip()
             self._draft[CONF_PASSWORD] = str(user_input.get(CONF_PASSWORD) or "")
+            if provider == PROVIDER_VEOLIA:
+                self._draft[CONF_VEOLIA_PORTAL] = normalize_veolia_portal(
+                    str(user_input.get(CONF_VEOLIA_PORTAL) or self._draft.get(CONF_VEOLIA_PORTAL) or VEOLIA_DEFAULT_PORTAL)
+                )
             session = async_get_clientsession(self.hass)
             driver = create_water_driver(session, self._draft, hass=self.hass)
             try:
@@ -216,14 +228,31 @@ class DomoLinkEauConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     self._draft[CONF_METER_ID] = self._contracts[0].get("meter_id", "")
                 return await self._create_cloud_entry()
 
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_USERNAME): str,
-                vol.Required(CONF_PASSWORD): selector.TextSelector(
-                    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
-                ),
-            }
+        fields: dict[Any, Any] = {}
+        if provider == PROVIDER_VEOLIA:
+            if not self._draft.get(CONF_VEOLIA_PORTAL):
+                session = async_get_clientsession(self.hass)
+                self._draft[CONF_VEOLIA_PORTAL] = await async_resolve_veolia_portal(
+                    session, str(self._draft.get(CONF_COMMUNE_NAME) or "")
+                )
+            portal_options = [
+                selector.SelectOptionDict(value=host, label=cfg.label)
+                for host, cfg in VEOLIA_PORTALS.items()
+            ]
+            default_portal = str(self._draft.get(CONF_VEOLIA_PORTAL) or VEOLIA_DEFAULT_PORTAL)
+            if default_portal not in VEOLIA_PORTALS:
+                default_portal = VEOLIA_DEFAULT_PORTAL
+            fields[vol.Required(CONF_VEOLIA_PORTAL, default=default_portal)] = selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=portal_options,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            )
+        fields[vol.Required(CONF_USERNAME)] = str
+        fields[vol.Required(CONF_PASSWORD)] = selector.TextSelector(
+            selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
         )
+        schema = vol.Schema(fields)
         return self.async_show_form(
             step_id="credentials",
             data_schema=schema,
