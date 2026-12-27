@@ -173,3 +173,20 @@ def test_local_only_driver_reads_ha_sensor() -> None:
     drv = LocalOnlyDriver(FakeClientSession(lambda *a: FakeHttpResponse(200, {})), local_entity_id="sensor.water_pulse", hass=hass)  # type: ignore[arg-type]
     res = asyncio.run(drv.async_fetch_consumption())
     assert res["index_m3"] == 123.456
+
+
+def test_saur_regional_portal_atlantic_eau() -> None:
+    """Loire-Atlantique (44) / Villeneuve-en-Retz auto-resolves to mon-espace.saur-atlantic-eau.fr."""
+    from unittest.mock import MagicMock
+
+    from custom_components.domolink_eau.drivers.saur import (
+        SaurDriver,
+        normalize_saur_portal,
+        resolve_saur_portal,
+    )
+
+    assert resolve_saur_portal(postal_code="44580", distributor_raw="SAUR", network_name="SECTEUR MACHECOUL-ST MÊME") == "mon-espace.saur-atlantic-eau.fr"
+    assert normalize_saur_portal("https://mon-espace.saur-atlantic-eau.fr/") == "mon-espace.saur-atlantic-eau.fr"
+    drv = SaurDriver(MagicMock(), username="u@e.fr", password="p", portal_url="https://mon-espace.saur-atlantic-eau.fr")
+    assert drv.portal == "mon-espace.saur-atlantic-eau.fr"
+    assert drv._origin == "https://mon-espace.saur-atlantic-eau.fr"

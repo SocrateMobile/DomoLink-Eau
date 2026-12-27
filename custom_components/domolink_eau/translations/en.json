@@ -34,6 +34,7 @@
         "description": "Enter your customer portal credentials for smart water meter readings in **{commune}**:",
         "data": {
           "veolia_portal": "Veolia Portal / Regional Utility",
+          "saur_portal": "Saur Portal / Regional Utility",
           "username": "Email / Username",
           "password": "Password"
         }

@@ -10,6 +10,7 @@ from ..const import (
     CONF_LOCAL_ENTITY,
     CONF_PASSWORD,
     CONF_PROVIDER,
+    CONF_SAUR_PORTAL,
     CONF_USERNAME,
     CONF_VEOLIA_PORTAL,
     PROVIDER_LOCAL,
@@ -60,7 +61,12 @@ def create_water_driver(
     if provider == PROVIDER_SUEZ:
         return SuezDriver(session=session, username=username, password=password)
     if provider == PROVIDER_SAUR:
-        return SaurDriver(session=session, username=username, password=password)
+        return SaurDriver(
+            session=session,
+            username=username,
+            password=password,
+            portal_url=str(config.get(CONF_SAUR_PORTAL) or ""),
+        )
     if provider == PROVIDER_LOCAL:
         return LocalOnlyDriver(
             session=session,

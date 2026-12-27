@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import urlparse
 
 import aiohttp
 
@@ -12,10 +13,48 @@ from ..models import WaterDailyPoint
 from .base import BaseWaterDriver, WaterAuthError, WaterDriverError, safe_float
 
 BASE_SAUR = "https://apib2c.azure.saurclient.fr"
+SAUR_DEFAULT_PORTAL = "mon-espace.saurclient.fr"
+
+SAUR_PORTALS: dict[str, str] = {
+    "mon-espace.saurclient.fr": "Saur France (mon-espace.saurclient.fr)",
+    "mon-espace.saur-atlantic-eau.fr": "Saur Atlantic'eau — Loire-Atlantique (mon-espace.saur-atlantic-eau.fr)",
+    "mon-espace.cise-reunion.re": "CISE Réunion — Saur (mon-espace.cise-reunion.re)",
+    "mon-espace.saur-vendee.fr": "Saur Vendée (mon-espace.saur-vendee.fr)",
+}
+
+
+def normalize_saur_portal(portal: str | None) -> str:
+    """Normalize a Saur portal URL or hostname to a clean lowercase host."""
+    raw = (portal or "").strip()
+    if not raw:
+        return SAUR_DEFAULT_PORTAL
+    if "://" in raw:
+        parsed = urlparse(raw)
+        host = (parsed.hostname or "").strip().lower()
+    else:
+        host = raw.split("/", 1)[0].strip().lower()
+    return host or SAUR_DEFAULT_PORTAL
+
+
+def resolve_saur_portal(
+    postal_code: str = "",
+    distributor_raw: str = "",
+    network_name: str = "",
+) -> str:
+    """Auto-select the regional Saur customer portal from postal code / Hub'Eau metadata."""
+    cp = "".join(ch for ch in str(postal_code or "") if ch.isdigit())
+    hint = f"{distributor_raw} {network_name}".lower()
+    if cp.startswith("44") or "atlantic" in hint or "machecoul" in hint or "retz" in hint:
+        return "mon-espace.saur-atlantic-eau.fr"
+    if cp.startswith("974") or "cise" in hint or "reunion" in hint or "réunion" in hint:
+        return "mon-espace.cise-reunion.re"
+    if cp.startswith("85") or "vendee" in hint or "vendée" in hint:
+        return "mon-espace.saur-vendee.fr"
+    return SAUR_DEFAULT_PORTAL
 
 
 class SaurDriver(BaseWaterDriver):
-    """Async driver for Saur customer portal B2C API."""
+    """Async driver for Saur customer portal B2C API (France & regional portals)."""
 
     provider = PROVIDER_SAUR
 
@@ -24,11 +63,17 @@ class SaurDriver(BaseWaterDriver):
         session: aiohttp.ClientSession,
         username: str = "",
         password: str = "",
+        portal_url: str = "",
     ) -> None:
         super().__init__(session, username=username, password=password)
+        self.portal = normalize_saur_portal(portal_url)
         self._access_token: str | None = None
         self._default_section_id: str | None = None
         self._auth_lock = asyncio.Lock()
+
+    @property
+    def _origin(self) -> str:
+        return f"https://{self.portal}"
 
     async def async_authenticate(self) -> None:
         """Authenticate against POST /admin/v2/auth."""
@@ -37,8 +82,8 @@ class SaurDriver(BaseWaterDriver):
 
         async with self._auth_lock:
             headers = {
-                "Origin": "https://mon-espace.saurclient.fr",
-                "Referer": "https://mon-espace.saurclient.fr/",
+                "Origin": self._origin,
+                "Referer": f"{self._origin}/",
                 "Accept": "application/json",
             }
             payload = {
@@ -77,8 +122,8 @@ class SaurDriver(BaseWaterDriver):
 
         headers = {
             "Authorization": f"Bearer {self._access_token}",
-            "Origin": "https://mon-espace.saurclient.fr",
-            "Referer": "https://mon-espace.saurclient.fr/",
+            "Origin": self._origin,
+            "Referer": f"{self._origin}/",
             "Accept": "application/json",
         }
         try:

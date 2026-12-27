@@ -31,6 +31,7 @@ from .const import (
     CONF_POSTAL_CODE,
     CONF_PRICE_PER_M3,
     CONF_PROVIDER,
+    CONF_SAUR_PORTAL,
     CONF_SHOW_SIDEBAR_PANEL,
     CONF_USERNAME,
     CONF_VEOLIA_PORTAL,
@@ -40,6 +41,7 @@ from .const import (
     DEFAULT_PRICE_PER_M3,
     DOMAIN,
     PROVIDER_LOCAL,
+    PROVIDER_SAUR,
     PROVIDER_VEOLIA,
     SUPPORTED_PROVIDERS,
 )
@@ -50,6 +52,12 @@ from .discovery import (
     async_lookup_communes,
 )
 from .drivers import WaterAuthError, WaterDriverError, create_water_driver
+from .drivers.saur import (
+    SAUR_DEFAULT_PORTAL,
+    SAUR_PORTALS,
+    normalize_saur_portal,
+    resolve_saur_portal,
+)
 from .drivers.veolia import (
     VEOLIA_DEFAULT_PORTAL,
     VEOLIA_PORTALS,
@@ -210,6 +218,10 @@ class DomoLinkEauConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._draft[CONF_VEOLIA_PORTAL] = normalize_veolia_portal(
                     str(user_input.get(CONF_VEOLIA_PORTAL) or self._draft.get(CONF_VEOLIA_PORTAL) or VEOLIA_DEFAULT_PORTAL)
                 )
+            elif provider == PROVIDER_SAUR:
+                self._draft[CONF_SAUR_PORTAL] = normalize_saur_portal(
+                    str(user_input.get(CONF_SAUR_PORTAL) or self._draft.get(CONF_SAUR_PORTAL) or SAUR_DEFAULT_PORTAL)
+                )
             session = async_get_clientsession(self.hass)
             driver = create_water_driver(session, self._draft, hass=self.hass)
             try:
@@ -246,6 +258,25 @@ class DomoLinkEauConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 selector.SelectSelectorConfig(
                     options=portal_options,
                     mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            )
+        elif provider == PROVIDER_SAUR:
+            if not self._draft.get(CONF_SAUR_PORTAL):
+                self._draft[CONF_SAUR_PORTAL] = resolve_saur_portal(
+                    postal_code=str(self._draft.get(CONF_POSTAL_CODE) or ""),
+                    distributor_raw=str(self._draft.get(CONF_DISTRIBUTOR_RAW) or ""),
+                    network_name=str(self._draft.get(CONF_NETWORK_NAME) or ""),
+                )
+            saur_options = [
+                selector.SelectOptionDict(value=host, label=label)
+                for host, label in SAUR_PORTALS.items()
+            ]
+            default_saur = str(self._draft.get(CONF_SAUR_PORTAL) or SAUR_DEFAULT_PORTAL)
+            fields[vol.Required(CONF_SAUR_PORTAL, default=default_saur)] = selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=saur_options,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                    custom_value=True,
                 )
             )
         fields[vol.Required(CONF_USERNAME)] = str
