@@ -27,6 +27,7 @@ from .const import (
     CONF_LOCAL_ENTITY,
     CONF_METER_ID,
     CONF_NETWORK_NAME,
+    CONF_OMEGA_PORTAL,
     CONF_PASSWORD,
     CONF_POSTAL_CODE,
     CONF_PRICE_PER_M3,
@@ -41,6 +42,7 @@ from .const import (
     DEFAULT_PRICE_PER_M3,
     DOMAIN,
     PROVIDER_LOCAL,
+    PROVIDER_OMEGA,
     PROVIDER_SAUR,
     PROVIDER_VEOLIA,
     SUPPORTED_PROVIDERS,
@@ -52,6 +54,12 @@ from .discovery import (
     async_lookup_communes,
 )
 from .drivers import WaterAuthError, WaterDriverError, create_water_driver
+from .drivers.omega import (
+    OMEGA_DEFAULT_PORTAL,
+    OMEGA_PORTALS,
+    normalize_omega_portal,
+    resolve_omega_portal,
+)
 from .drivers.saur import (
     SAUR_DEFAULT_PORTAL,
     SAUR_PORTALS,
@@ -222,6 +230,10 @@ class DomoLinkEauConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._draft[CONF_SAUR_PORTAL] = normalize_saur_portal(
                     str(user_input.get(CONF_SAUR_PORTAL) or self._draft.get(CONF_SAUR_PORTAL) or SAUR_DEFAULT_PORTAL)
                 )
+            elif provider == PROVIDER_OMEGA:
+                self._draft[CONF_OMEGA_PORTAL] = normalize_omega_portal(
+                    str(user_input.get(CONF_OMEGA_PORTAL) or self._draft.get(CONF_OMEGA_PORTAL) or OMEGA_DEFAULT_PORTAL)
+                )
             session = async_get_clientsession(self.hass)
             driver = create_water_driver(session, self._draft, hass=self.hass)
             try:
@@ -275,6 +287,25 @@ class DomoLinkEauConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             fields[vol.Required(CONF_SAUR_PORTAL, default=default_saur)] = selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=saur_options,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                    custom_value=True,
+                )
+            )
+        elif provider == PROVIDER_OMEGA:
+            if not self._draft.get(CONF_OMEGA_PORTAL):
+                self._draft[CONF_OMEGA_PORTAL] = resolve_omega_portal(
+                    postal_code=str(self._draft.get(CONF_POSTAL_CODE) or ""),
+                    distributor_raw=str(self._draft.get(CONF_DISTRIBUTOR_RAW) or ""),
+                    network_name=str(self._draft.get(CONF_NETWORK_NAME) or ""),
+                )
+            omega_options = [
+                selector.SelectOptionDict(value=host, label=label)
+                for host, label in OMEGA_PORTALS.items()
+            ]
+            default_omega = str(self._draft.get(CONF_OMEGA_PORTAL) or OMEGA_DEFAULT_PORTAL)
+            fields[vol.Required(CONF_OMEGA_PORTAL, default=default_omega)] = selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=omega_options,
                     mode=selector.SelectSelectorMode.DROPDOWN,
                     custom_value=True,
                 )

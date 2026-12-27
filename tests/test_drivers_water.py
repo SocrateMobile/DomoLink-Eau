@@ -190,3 +190,86 @@ def test_saur_regional_portal_atlantic_eau() -> None:
     drv = SaurDriver(MagicMock(), username="u@e.fr", password="p", portal_url="https://mon-espace.saur-atlantic-eau.fr")
     assert drv.portal == "mon-espace.saur-atlantic-eau.fr"
     assert drv._origin == "https://mon-espace.saur-atlantic-eau.fr"
+
+
+def test_omega_eaureca_carcassonne_driver() -> None:
+    """Eaureca Carcassonne Agglo (JVS OMEGA JSON:API) auth, contracts, teleindex2, and discovery."""
+    import asyncio
+    from custom_components.domolink_eau.const import PROVIDER_OMEGA
+    from custom_components.domolink_eau.discovery import map_distributor_to_provider
+    from custom_components.domolink_eau.drivers.omega import OmegaDriver, resolve_omega_portal
+
+    assert map_distributor_to_provider("REGIE EAURECA CARCASSONNE AGGLO")[0] == PROVIDER_OMEGA
+    assert resolve_omega_portal(postal_code="11000", distributor_raw="EAURECA") == "eaureca.carcassonne-agglo.fr"
+
+    class _FakeResp:
+        def __init__(self, status: int, data: dict, headers: dict | None = None) -> None:
+            self.status = status
+            self._data = data
+            self.headers = headers or {}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def json(self, content_type=None):
+            return self._data
+
+    class _FakeSession:
+        def post(self, url: str, json=None, headers=None, **kwargs):
+            assert url.endswith("/api/v1/iclients/signin")
+            assert json["data"]["type"] == "POICL_Signin"
+            return _FakeResp(
+                200,
+                {
+                    "data": {"id": "usr_1", "type": "POICL_User"},
+                    "included": [
+                        {
+                            "id": "C11000",
+                            "type": "POICL_Contrat",
+                            "attributes": {"reference": "11000-42", "adresse": "Carcassonne"},
+                        }
+                    ],
+                },
+                headers={"Authorization": "Bearer omega_jwt_123", "App-Id": "eaureca-app"},
+            )
+
+        def get(self, url: str, headers=None, **kwargs):
+            assert headers["Authorization"] == "Bearer omega_jwt_123"
+            assert headers["App-Id"] == "eaureca-app"
+            if "/teleindex2/" in url:
+                return _FakeResp(
+                    200,
+                    {
+                        "data": [
+                            {
+                                "id": "1",
+                                "type": "PORLV_Teleconso2",
+                                "attributes": {"date": "2026-12-26", "conso": 0.35, "index": 142.5},
+                            }
+                        ]
+                    },
+                )
+            return _FakeResp(200, {"data": []})
+
+    async def _run() -> None:
+        drv = OmegaDriver(
+            _FakeSession(),  # type: ignore[arg-type]
+            username="abon@carcassonne.fr",
+            password="secret",
+            portal_url="https://eaureca.carcassonne-agglo.fr/public",
+        )
+        assert drv.portal == "eaureca.carcassonne-agglo.fr"
+        await drv.async_authenticate()
+        contracts = await drv.async_list_contracts()
+        assert len(contracts) == 1
+        assert contracts[0]["id"] == "C11000"
+
+        res = await drv.async_fetch_consumption("C11000")
+        assert res["index_m3"] == 142.5
+        assert len(res["history"]) == 1
+        assert res["history"][0].liters == 350.0
+
+    asyncio.run(_run())

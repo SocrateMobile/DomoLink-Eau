@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "domolink_eau"
 NAME = "DomoLink Eau"
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 
 PLATFORMS: list[str] = [
     "sensor",
@@ -17,6 +17,7 @@ PROVIDER_SEDIF = "sedif_franciliane"
 PROVIDER_VEOLIA = "veolia"
 PROVIDER_SUEZ = "suez"
 PROVIDER_SAUR = "saur"
+PROVIDER_OMEGA = "omega"
 PROVIDER_LOCAL = "local_only"
 
 SUPPORTED_PROVIDERS: dict[str, str] = {
@@ -24,6 +25,7 @@ SUPPORTED_PROVIDERS: dict[str, str] = {
     PROVIDER_VEOLIA: "Veolia Eau France & régies déléguées (Calleo, Toulouse, Atlantic'eau…)",
     PROVIDER_SUEZ: "Suez — Tout Sur Mon Eau",
     PROVIDER_SAUR: "Saur & régies déléguées (saurclient.fr, saur-atlantic-eau.fr…)",
+    PROVIDER_OMEGA: "Eaureca / Portail Oméga (Carcassonne Agglo & régies JVS)",
     PROVIDER_LOCAL: "Qualité ARS seule / Compteur local HA",
 }
 
@@ -32,6 +34,7 @@ PROVIDER_ACCENTS: dict[str, str] = {
     PROVIDER_VEOLIA: "#ef4444",
     PROVIDER_SUEZ: "#10b981",
     PROVIDER_SAUR: "#3b82f6",
+    PROVIDER_OMEGA: "#0284c7",
     PROVIDER_LOCAL: "#06b6d4",
 }
 
@@ -58,6 +61,7 @@ CONF_METER_ID = "meter_id"
 CONF_LOCAL_ENTITY = "local_index_entity"
 CONF_VEOLIA_PORTAL = "veolia_portal"
 CONF_SAUR_PORTAL = "saur_portal"
+CONF_OMEGA_PORTAL = "omega_portal"
 
 # Options Keys
 CONF_PRICE_PER_M3 = "price_per_m3"

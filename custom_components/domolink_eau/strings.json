@@ -35,6 +35,7 @@
         "data": {
           "veolia_portal": "Portail Veolia / Régie déléguée",
           "saur_portal": "Portail Saur / Régie déléguée",
+          "omega_portal": "Portail Eaureca / Oméga (régie)",
           "username": "Adresse e-mail / Identifiant",
           "password": "Mot de passe"
         }

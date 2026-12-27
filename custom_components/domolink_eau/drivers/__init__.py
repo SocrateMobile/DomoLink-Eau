@@ -8,12 +8,14 @@ import aiohttp
 
 from ..const import (
     CONF_LOCAL_ENTITY,
+    CONF_OMEGA_PORTAL,
     CONF_PASSWORD,
     CONF_PROVIDER,
     CONF_SAUR_PORTAL,
     CONF_USERNAME,
     CONF_VEOLIA_PORTAL,
     PROVIDER_LOCAL,
+    PROVIDER_OMEGA,
     PROVIDER_SAUR,
     PROVIDER_SEDIF,
     PROVIDER_SUEZ,
@@ -21,6 +23,7 @@ from ..const import (
 )
 from .base import BaseWaterDriver, WaterAuthError, WaterDriverError
 from .local_only import LocalOnlyDriver
+from .omega import OmegaDriver
 from .saur import SaurDriver
 from .sedif import SedifDriver
 from .suez import SuezDriver
@@ -29,6 +32,7 @@ from .veolia import VeoliaDriver
 __all__ = [
     "BaseWaterDriver",
     "LocalOnlyDriver",
+    "OmegaDriver",
     "SaurDriver",
     "SedifDriver",
     "SuezDriver",
@@ -66,6 +70,13 @@ def create_water_driver(
             username=username,
             password=password,
             portal_url=str(config.get(CONF_SAUR_PORTAL) or ""),
+        )
+    if provider == PROVIDER_OMEGA:
+        return OmegaDriver(
+            session=session,
+            username=username,
+            password=password,
+            portal_url=str(config.get(CONF_OMEGA_PORTAL) or ""),
         )
     if provider == PROVIDER_LOCAL:
         return LocalOnlyDriver(

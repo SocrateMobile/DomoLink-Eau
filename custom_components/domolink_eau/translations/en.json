@@ -35,6 +35,7 @@
         "data": {
           "veolia_portal": "Veolia Portal / Regional Utility",
           "saur_portal": "Saur Portal / Regional Utility",
+          "omega_portal": "Eaureca / OMEGA Utility Portal",
           "username": "Email / Username",
           "password": "Password"
         }

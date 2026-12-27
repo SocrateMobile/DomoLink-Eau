@@ -10,6 +10,7 @@ import aiohttp
 
 from .const import (
     PROVIDER_LOCAL,
+    PROVIDER_OMEGA,
     PROVIDER_SAUR,
     PROVIDER_SEDIF,
     PROVIDER_SUEZ,
@@ -68,6 +69,8 @@ def map_distributor_to_provider(
         return PROVIDER_SUEZ, "high"
     if any(k in blob for k in ("SAUR", "STGS", "CISN")):
         return PROVIDER_SAUR, "high"
+    if any(k in blob for k in ("EAURECA", "CARCASSONNE AGGLO", "CARCASSONNE")):
+        return PROVIDER_OMEGA, "high"
     if raw_distributor or raw_uge:
         return PROVIDER_LOCAL, "medium"
     return PROVIDER_LOCAL, "fallback"
