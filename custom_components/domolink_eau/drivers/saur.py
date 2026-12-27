@@ -87,9 +87,13 @@ class SaurDriver(BaseWaterDriver):
                 "Accept": "application/json",
             }
             payload = {
-                "username": self.username,
+                "username": self.username.strip(),
                 "password": self.password,
-                "captchaToken": True,
+                "client_id": "frontjs-client",
+                "grant_type": "password",
+                "scope": "api-scope",
+                "isRecaptchaV3": False,
+                "captchaToken": False,
             }
             try:
                 async with self._session.post(
@@ -181,10 +185,43 @@ class SaurDriver(BaseWaterDriver):
 
         end_dt = datetime.now(timezone.utc).date()
         start_dt = end_dt - timedelta(days=days)
-        data = await self._get(
-            f"deli/section_subscription/{sec_id}/consumptions/weekly?startDate={start_dt.isoformat()}&endDate={end_dt.isoformat()}"
-        )
+        data: Any = None
+        try:
+            data = await self._get(
+                f"deli/section_subscription/{sec_id}/consumptions/weekly?startDate={start_dt.isoformat()}&endDate={end_dt.isoformat()}"
+            )
+        except WaterDriverError:
+            data = None
+
         rows = data if isinstance(data, list) else (data.get("consumptions") if isinstance(data, dict) else []) or []
+
+        # Fallback to newer Saur B2C POST /deli/section_subscriptions/consumptions/monthly
+        if not rows:
+            try:
+                headers = {
+                    "Authorization": f"Bearer {self._access_token}",
+                    "Origin": self._origin,
+                    "Referer": f"{self._origin}/",
+                    "Accept": "application/json",
+                }
+                async with self._session.post(
+                    f"{BASE_SAUR}/deli/section_subscriptions/consumptions/monthly",
+                    json={
+                        "sectionSubscriptionIds": [sec_id],
+                        "year": end_dt.year,
+                        "month": end_dt.month,
+                        "day": end_dt.day,
+                    },
+                    headers=headers,
+                    timeout=aiohttp.ClientTimeout(total=15),
+                ) as resp:
+                    if resp.status < 400:
+                        post_data = await resp.json(content_type=None)
+                        if isinstance(post_data, dict):
+                            data = post_data
+                            rows = post_data.get("consumptions") or []
+            except Exception:
+                pass
 
         history: list[WaterDailyPoint] = []
         latest_index: float | None = safe_float(data.get("lastIndex") if isinstance(data, dict) else None)
