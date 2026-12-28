@@ -105,14 +105,26 @@ async def async_import_water_statistics(
         _LOGGER.debug("Recorder statistics API unavailable in current environment")
         return 0
 
-    meta = StatisticMetaData(
-        has_mean=False,
-        has_sum=True,
-        name=name,
-        source=statistic_id.split(":")[0],
-        statistic_id=statistic_id,
-        unit_of_measurement=UnitOfVolume.CUBIC_METERS,
-    )
+    meta_kwargs: dict[str, Any] = {
+        "has_sum": True,
+        "name": name,
+        "source": statistic_id.split(":")[0],
+        "statistic_id": statistic_id,
+        "unit_of_measurement": UnitOfVolume.CUBIC_METERS,
+    }
+    try:
+        from homeassistant.components.recorder.models import StatisticMeanType
+
+        meta_kwargs["mean_type"] = StatisticMeanType.NONE
+        meta_kwargs["unit_class"] = "volume"
+    except ImportError:
+        meta_kwargs["has_mean"] = False
+
+    try:
+        meta = StatisticMetaData(**meta_kwargs)
+    except TypeError:
+        meta_kwargs.pop("unit_class", None)
+        meta = StatisticMetaData(**meta_kwargs)
     stat_data = [
         StatisticData(start=r["start"], state=r["state"], sum=r["sum"])
         for r in rows

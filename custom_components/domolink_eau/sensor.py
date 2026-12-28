@@ -59,7 +59,7 @@ SENSOR_DESCRIPTIONS: tuple[DomoLinkEauSensorDescription, ...] = (
         icon="mdi:cup-water",
         device_class=SensorDeviceClass.WATER,
         native_unit_of_measurement=UnitOfVolume.LITERS,
-        state_class=SensorStateClass.MEASUREMENT,
+        state_class=SensorStateClass.TOTAL,
         suggested_display_precision=0,
         exists_fn=lambda s: s.daily_liters is not None or s.provider != PROVIDER_LOCAL,
         value_fn=lambda s: s.daily_liters,
