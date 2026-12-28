@@ -358,7 +358,58 @@ class SaurDriver(BaseWaterDriver):
         while len(history) > 1 and history[-1].liters == 0.0 and history[-1].index_m3 is None:
             history.pop()
 
-        if not history and latest_index is None:
+        # For annual-reading meters (no daily télérelève), fetch yearly bar totals (e.g. 2024/2025/2026)
+        year_m3_fallback: float | None = None
+        if not history or all(p.liters == 0.0 for p in history):
+            yearly_rows: list[Any] = []
+            try:
+                async with self._session.post(
+                    f"{BASE_SAUR}/deli/section_subscriptions/consumptions/yearly",
+                    json={"sectionSubscriptionIds": [sec_id], "year": end_dt.year},
+                    headers=auth_headers,
+                    timeout=aiohttp.ClientTimeout(total=15),
+                ) as resp:
+                    if resp.status < 400:
+                        y_data = await resp.json(content_type=None)
+                        y_rows, y_idx = _extract_rows(y_data)
+                        if y_idx is not None and latest_index is None:
+                            latest_index = y_idx
+                        yearly_rows = y_rows
+            except Exception as err:
+                _LOGGER.debug("Saur POST yearly skipped: %s", err)
+
+            if not yearly_rows:
+                for y_path in (
+                    f"deli/section_subscription/{sec_id}/consumptions/yearly",
+                    f"deli/section_subscription/{sec_id}/consumptions/yearly?year={end_dt.year}",
+                ):
+                    try:
+                        y_data = await self._get(y_path)
+                        y_rows, y_idx = _extract_rows(y_data)
+                        if y_idx is not None and latest_index is None:
+                            latest_index = y_idx
+                        if y_rows:
+                            yearly_rows = y_rows
+                            break
+                    except WaterDriverError:
+                        continue
+
+            cur_year = str(end_dt.year)
+            for yr in yearly_rows:
+                if not isinstance(yr, dict):
+                    continue
+                y_dt = str(yr.get("startDate") or yr.get("date") or yr.get("year") or "")[:4]
+                if y_dt == cur_year:
+                    for mk in ("realConsumptionValue", "value", "volume", "consumption", "estimateConsumptionValue"):
+                        if yr.get(mk) is not None:
+                            val = safe_float(yr.get(mk))
+                            if val is not None and val > 0:
+                                year_m3_fallback = round(val, 3)
+                                break
+                if year_m3_fallback is not None:
+                    break
+
+        if not history and latest_index is None and year_m3_fallback is None:
             _LOGGER.warning(
                 "Saur (%s, contrat %s) : authentification OK mais aucune donnée de consommation retournée.",
                 self.portal,
@@ -370,6 +421,7 @@ class SaurDriver(BaseWaterDriver):
             "meter_id": sec_id,
             "index_m3": latest_index,
             "last_reading_date": history[-1].date if history else None,
+            "year_m3": year_m3_fallback,
             "price_per_m3": None,
             "history": sorted(history, key=lambda p: p.date),
         }

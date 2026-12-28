@@ -148,6 +148,8 @@ class DomoLinkEauCoordinator(DataUpdateCoordinator[WaterSnapshot]):
 
         history = raw.get("history") or []
         daily_l, month_m3, year_m3, last_date = self.driver.summarize_history(history)
+        if (year_m3 is None or year_m3 == 0.0) and raw.get("year_m3") is not None:
+            year_m3 = float(raw["year_m3"])
 
         unit_price = raw.get("price_per_m3") or self.price_per_m3
         est_cost = round(month_m3 * unit_price, 2) if month_m3 is not None else None

@@ -385,6 +385,7 @@ class OmegaDriver(BaseWaterDriver):
             )
 
         # Fallback / complement from official meter readings (/v1/iclients/releve/contrat/{cid})
+        year_m3_from_readings: float | None = None
         if latest_index is None or not history:
             try:
                 rel_data = await self._get(
@@ -395,6 +396,9 @@ class OmegaDriver(BaseWaterDriver):
                     if isinstance(rel_data, dict) and isinstance(rel_data.get("data"), list)
                     else []
                 )
+                cur_year = str(end_dt.year)
+                year_sum = 0.0
+                found_year_row = False
                 for r in rel_rows:
                     if not isinstance(r, dict):
                         continue
@@ -404,12 +408,29 @@ class OmegaDriver(BaseWaterDriver):
                         if attrs.get("ni") is not None
                         else (attrs.get("nouvel_index") if attrs.get("nouvel_index") is not None else attrs.get("index"))
                     )
+                    old_idx = safe_float(
+                        attrs.get("ai")
+                        if attrs.get("ai") is not None
+                        else attrs.get("ancien_index")
+                    )
                     dt_s = str(attrs.get("dateni") or attrs.get("date_releve") or "")[:10]
                     if idx is not None and latest_index is None:
                         latest_index = idx
                         if dt_s:
                             last_date = dt_s
-                        break
+                    if dt_s.startswith(cur_year):
+                        c_val = safe_float(
+                            attrs.get("consorlv")
+                            if attrs.get("consorlv") is not None
+                            else (attrs.get("conso") if attrs.get("conso") is not None else attrs.get("consommation"))
+                        )
+                        if c_val is None and idx is not None and old_idx is not None and idx >= old_idx:
+                            c_val = idx - old_idx
+                        if c_val is not None:
+                            year_sum += max(0.0, c_val)
+                            found_year_row = True
+                if found_year_row:
+                    year_m3_from_readings = round(year_sum, 3)
             except WaterDriverError:
                 pass
 
@@ -422,6 +443,7 @@ class OmegaDriver(BaseWaterDriver):
             "meter_id": cid,
             "index_m3": latest_index,
             "last_reading_date": last_date,
+            "year_m3": year_m3_from_readings,
             "price_per_m3": None,
             "history": history,
         }

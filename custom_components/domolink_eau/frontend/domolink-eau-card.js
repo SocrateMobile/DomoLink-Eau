@@ -10,6 +10,7 @@
     veolia: "#ef4444",
     suez: "#10b981",
     saur: "#3b82f6",
+    omega: "#a855f7",
     local_only: "#06b6d4",
   };
 
