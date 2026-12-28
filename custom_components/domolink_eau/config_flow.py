@@ -312,7 +312,10 @@ class DomoLinkEauConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             )
         fields[vol.Required(CONF_USERNAME)] = str
         fields[vol.Required(CONF_PASSWORD)] = selector.TextSelector(
-            selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+            selector.TextSelectorConfig(
+                type=selector.TextSelectorType.PASSWORD,
+                autocomplete="current-password",
+            )
         )
         schema = vol.Schema(fields)
         return self.async_show_form(
@@ -360,6 +363,65 @@ class DomoLinkEauConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_create_entry(
             title=f"Eau — {self._draft[CONF_COMMUNE_NAME]}",
             data=self._draft,
+        )
+
+    async def async_step_reauth(
+        self, entry_data: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Start re-authentication flow when portal credentials expire or are rejected."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for updated water utility credentials and validate them."""
+        reauth_entry = self._get_reauth_entry()
+        entry_data = dict(reauth_entry.data)
+        provider = str(entry_data.get(CONF_PROVIDER) or "")
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            updated = dict(entry_data)
+            updated[CONF_USERNAME] = str(user_input.get(CONF_USERNAME) or "").strip()
+            updated[CONF_PASSWORD] = str(user_input.get(CONF_PASSWORD) or "")
+            session = async_get_clientsession(self.hass)
+            driver = create_water_driver(session, updated, hass=self.hass)
+            try:
+                await driver.async_authenticate()
+            except WaterAuthError:
+                errors["base"] = "invalid_auth"
+            except WaterDriverError:
+                errors["base"] = "cannot_connect"
+            else:
+                return self.async_update_reload_and_abort(
+                    reauth_entry,
+                    data_updates={
+                        CONF_USERNAME: updated[CONF_USERNAME],
+                        CONF_PASSWORD: updated[CONF_PASSWORD],
+                    },
+                )
+
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    CONF_USERNAME, default=str(entry_data.get(CONF_USERNAME) or "")
+                ): str,
+                vol.Required(CONF_PASSWORD): selector.TextSelector(
+                    selector.TextSelectorConfig(
+                        type=selector.TextSelectorType.PASSWORD,
+                        autocomplete="current-password",
+                    )
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={
+                "provider": SUPPORTED_PROVIDERS.get(provider, provider),
+                "commune": str(entry_data.get(CONF_COMMUNE_NAME, "")),
+            },
         )
 
     @staticmethod

@@ -46,6 +46,14 @@
         "data": {
           "contract_id": "Contract"
         }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate {provider}",
+        "description": "Your credentials for {provider} ({commune}) expired or were rejected. Please enter your updated credentials.",
+        "data": {
+          "username": "Email / Username",
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -55,7 +63,8 @@
       "cannot_connect": "Unable to reach the water utility portal."
     },
     "abort": {
-      "already_configured": "This meter or municipality is already configured in DomoLink Eau."
+      "already_configured": "This meter or municipality is already configured in DomoLink Eau.",
+      "reauth_successful": "Re-authentication was successful."
     }
   },
   "options": {

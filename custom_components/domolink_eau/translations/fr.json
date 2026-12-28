@@ -46,6 +46,14 @@
         "data": {
           "contract_id": "Contrat"
         }
+      },
+      "reauth_confirm": {
+        "title": "Ré-authentification {provider}",
+        "description": "Vos identifiants {provider} ({commune}) ont expiré ou ont été refusés. Veuillez saisir vos identifiants mis à jour.",
+        "data": {
+          "username": "Email / Identifiant",
+          "password": "Mot de passe"
+        }
       }
     },
     "error": {
@@ -55,7 +63,8 @@
       "cannot_connect": "Impossible de joindre le portail du prestataire."
     },
     "abort": {
-      "already_configured": "Ce compteur ou cette commune est déjà configuré dans DomoLink Eau."
+      "already_configured": "Ce compteur ou cette commune est déjà configuré dans DomoLink Eau.",
+      "reauth_successful": "Ré-authentification réussie."
     }
   },
   "options": {
