@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+import logging
 from typing import Any
 from urllib.parse import urlparse
 
@@ -11,6 +12,8 @@ import aiohttp
 from ..const import PROVIDER_SAUR
 from ..models import WaterDailyPoint
 from .base import BaseWaterDriver, WaterAuthError, WaterDriverError, safe_float
+
+_LOGGER = logging.getLogger(__name__)
 
 BASE_SAUR = "https://apib2c.azure.saurclient.fr"
 SAUR_DEFAULT_PORTAL = "mon-espace.saurclient.fr"
@@ -186,14 +189,55 @@ class SaurDriver(BaseWaterDriver):
         end_dt = datetime.now(timezone.utc).date()
         start_dt = end_dt - timedelta(days=days)
         data: Any = None
-        try:
-            data = await self._get(
-                f"deli/section_subscription/{sec_id}/consumptions/weekly?startDate={start_dt.isoformat()}&endDate={end_dt.isoformat()}"
-            )
-        except WaterDriverError:
-            data = None
+        rows: list[Any] = []
+        latest_index: float | None = None
 
-        rows = data if isinstance(data, list) else (data.get("consumptions") if isinstance(data, dict) else []) or []
+        def _extract_rows(payload: Any) -> tuple[list[Any], float | None]:
+            found_rows: list[Any] = []
+            found_idx: float | None = None
+            if isinstance(payload, dict):
+                found_idx = safe_float(
+                    payload.get("lastIndex")
+                    if payload.get("lastIndex") is not None
+                    else payload.get("index")
+                )
+                for key in ("consumptions", "data", "items", "readings", "meterReadings"):
+                    val = payload.get(key)
+                    if isinstance(val, list) and val:
+                        found_rows = val
+                        break
+            elif isinstance(payload, list):
+                if payload and isinstance(payload[0], dict) and "consumptions" in payload[0]:
+                    for blk in payload:
+                        if isinstance(blk, dict):
+                            if found_idx is None:
+                                found_idx = safe_float(blk.get("lastIndex"))
+                            c_list = blk.get("consumptions")
+                            if isinstance(c_list, list):
+                                found_rows.extend(c_list)
+                else:
+                    found_rows = payload
+            return found_rows, found_idx
+
+        # Try Saur B2C GET endpoints (weekly with year/month/day, weekly with startDate/endDate, monthly, yearly)
+        get_candidates = (
+            f"deli/section_subscription/{sec_id}/consumptions/weekly?year={end_dt.year}&month={end_dt.month}&day={end_dt.day}",
+            f"deli/section_subscription/{sec_id}/consumptions/weekly?startDate={start_dt.isoformat()}&endDate={end_dt.isoformat()}",
+            f"deli/section_subscription/{sec_id}/consumptions/monthly?year={end_dt.year}&month={end_dt.month}",
+            f"deli/section_subscription/{sec_id}/consumptions/yearly?year={end_dt.year}",
+        )
+        for path in get_candidates:
+            try:
+                cand = await self._get(path)
+                c_rows, c_idx = _extract_rows(cand)
+                if c_idx is not None and latest_index is None:
+                    latest_index = c_idx
+                if c_rows:
+                    data = cand
+                    rows = c_rows
+                    break
+            except WaterDriverError as err:
+                _LOGGER.debug("Saur GET %s skipped: %s", path, err)
 
         # Fallback to newer Saur B2C POST /deli/section_subscriptions/consumptions/monthly
         if not rows:
@@ -217,32 +261,84 @@ class SaurDriver(BaseWaterDriver):
                 ) as resp:
                     if resp.status < 400:
                         post_data = await resp.json(content_type=None)
-                        if isinstance(post_data, dict):
+                        c_rows, c_idx = _extract_rows(post_data)
+                        if c_idx is not None and latest_index is None:
+                            latest_index = c_idx
+                        if c_rows:
                             data = post_data
-                            rows = post_data.get("consumptions") or []
-            except Exception:
-                pass
+                            rows = c_rows
+            except Exception as err:
+                _LOGGER.debug("Saur POST monthly fallback failed: %s", err)
+
+        # Also query meter readings / subscription detail if index is still missing (non-daily meters)
+        if latest_index is None:
+            for meta_path in (
+                f"deli/section_subscription/{sec_id}/meter_readings",
+                f"deli/section_subscriptions/{sec_id}",
+            ):
+                try:
+                    m_data = await self._get(meta_path)
+                    m_rows, m_idx = _extract_rows(m_data)
+                    if m_idx is not None:
+                        latest_index = m_idx
+                        break
+                    for mr in m_rows:
+                        if isinstance(mr, dict):
+                            idx_val = safe_float(
+                                mr.get("index")
+                                if mr.get("index") is not None
+                                else (mr.get("value") if mr.get("value") is not None else mr.get("lastIndex"))
+                            )
+                            if idx_val is not None:
+                                latest_index = idx_val
+                                break
+                    if latest_index is not None:
+                        break
+                except WaterDriverError:
+                    continue
 
         history: list[WaterDailyPoint] = []
-        latest_index: float | None = safe_float(data.get("lastIndex") if isinstance(data, dict) else None)
+        if latest_index is None and isinstance(data, dict):
+            latest_index = safe_float(data.get("lastIndex"))
 
         for r in rows:
             if not isinstance(r, dict):
                 continue
-            dt_str = str(r.get("date") or r.get("startDate") or "")[:10]
+            dt_str = str(
+                r.get("date")
+                or r.get("startDate")
+                or r.get("consumptionDate")
+                or r.get("readingDate")
+                or ""
+            )[:10]
             if not dt_str:
                 continue
-            m3 = safe_float(r.get("value") if r.get("value") is not None else r.get("volume"))
+            m3 = safe_float(
+                r.get("value")
+                if r.get("value") is not None
+                else (
+                    r.get("volume")
+                    if r.get("volume") is not None
+                    else r.get("consumption")
+                )
+            )
             liters = (m3 * 1000.0) if m3 is not None else (safe_float(r.get("liters"), 0.0) or 0.0)
-            idx = safe_float(r.get("index"))
+            idx = safe_float(r.get("index") if r.get("index") is not None else r.get("meterIndex"))
             if idx is not None:
                 latest_index = idx
             history.append(
                 WaterDailyPoint(
                     date=dt_str,
-                    liters=round(liters, 1),
+                    liters=round(max(0.0, liters), 1),
                     index_m3=idx,
                 )
+            )
+
+        if not history and latest_index is None:
+            _LOGGER.warning(
+                "Saur (%s, contrat %s) : authentification OK mais aucune donnée de consommation retournée.",
+                self.portal,
+                sec_id,
             )
 
         return {
