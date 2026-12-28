@@ -50,7 +50,7 @@ SENSOR_DESCRIPTIONS: tuple[DomoLinkEauSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
         state_class=SensorStateClass.TOTAL_INCREASING,
         suggested_display_precision=3,
-        exists_fn=lambda s: s.index_m3 is not None or s.provider != PROVIDER_LOCAL,
+        exists_fn=lambda s: s.index_m3 is not None or s.contract.provider != PROVIDER_LOCAL,
         value_fn=lambda s: s.index_m3,
     ),
     DomoLinkEauSensorDescription(
@@ -61,7 +61,7 @@ SENSOR_DESCRIPTIONS: tuple[DomoLinkEauSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfVolume.LITERS,
         state_class=SensorStateClass.TOTAL,
         suggested_display_precision=0,
-        exists_fn=lambda s: s.daily_liters is not None or s.provider != PROVIDER_LOCAL,
+        exists_fn=lambda s: s.daily_liters is not None or s.contract.provider != PROVIDER_LOCAL,
         value_fn=lambda s: s.daily_liters,
     ),
     DomoLinkEauSensorDescription(
@@ -72,7 +72,7 @@ SENSOR_DESCRIPTIONS: tuple[DomoLinkEauSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
         state_class=SensorStateClass.TOTAL,
         suggested_display_precision=2,
-        exists_fn=lambda s: s.month_m3 is not None or s.provider != PROVIDER_LOCAL,
+        exists_fn=lambda s: s.month_m3 is not None or s.contract.provider != PROVIDER_LOCAL,
         value_fn=lambda s: s.month_m3,
     ),
     DomoLinkEauSensorDescription(
@@ -82,7 +82,7 @@ SENSOR_DESCRIPTIONS: tuple[DomoLinkEauSensorDescription, ...] = (
         device_class=SensorDeviceClass.MONETARY,
         native_unit_of_measurement="EUR",
         suggested_display_precision=2,
-        exists_fn=lambda s: s.estimated_month_cost_eur is not None or s.provider != PROVIDER_LOCAL,
+        exists_fn=lambda s: s.estimated_month_cost_eur is not None or s.contract.provider != PROVIDER_LOCAL,
         value_fn=lambda s: s.estimated_month_cost_eur,
         attrs_fn=lambda s: {"price_per_m3": s.contract.price_per_m3},
     ),
@@ -92,7 +92,7 @@ SENSOR_DESCRIPTIONS: tuple[DomoLinkEauSensorDescription, ...] = (
         icon="mdi:calendar-check",
         device_class=SensorDeviceClass.DATE,
         entity_category=EntityCategory.DIAGNOSTIC,
-        exists_fn=lambda s: _parse_iso_date(s.last_reading_date) is not None or s.provider != PROVIDER_LOCAL,
+        exists_fn=lambda s: _parse_iso_date(s.last_reading_date) is not None or s.contract.provider != PROVIDER_LOCAL,
         value_fn=lambda s: _parse_iso_date(s.last_reading_date),
     ),
     DomoLinkEauSensorDescription(
