@@ -293,6 +293,8 @@ class OmegaDriver(BaseWaterDriver):
             return list(self._cached_contracts)
 
         for candidate in (
+            "v1/iclients/contrat?page[size]=50",
+            "v1/iclients/contrat?include=pconso,pconso.pdessadr&page[size]=50",
             f"v1/iclients/contrats/{self._user_id}" if self._user_id else "",
             "v1/iclients/user?include=contrats",
         ):
@@ -304,7 +306,8 @@ class OmegaDriver(BaseWaterDriver):
                 if contracts:
                     self._cached_contracts = contracts
                     return list(contracts)
-            except WaterDriverError:
+            except WaterDriverError as err:
+                _LOGGER.debug("OMEGA contract list candidate %s failed: %s", candidate, err)
                 continue
         return []
 

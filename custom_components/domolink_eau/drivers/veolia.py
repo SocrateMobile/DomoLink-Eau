@@ -190,6 +190,7 @@ class VeoliaDriver(BaseWaterDriver):
         self._token: str | None = None
         self._refresh_token: str | None = None
         self._token_exp: float = 0.0
+        self._session_warmed: bool = False
         self._auth_lock = asyncio.Lock()
 
     @property
@@ -266,6 +267,7 @@ class VeoliaDriver(BaseWaterDriver):
                 )
 
             self._token = str(auth_res["AccessToken"])
+            self._session_warmed = False
             if auth_res.get("RefreshToken"):
                 self._refresh_token = str(auth_res["RefreshToken"])
             expires_in = int(auth_res.get("ExpiresIn") or 3600)
@@ -285,6 +287,8 @@ class VeoliaDriver(BaseWaterDriver):
             "User-Agent": _BROWSER_UA,
             "Authorization": f"Bearer {self._token}",
             "Accept": "application/json",
+            "Origin": f"https://{self._portal.hostname}",
+            "Referer": f"https://{self._portal.hostname}/",
         }
         url = f"{self._portal.backend_url}/{path.lstrip('/')}"
         try:
@@ -311,6 +315,7 @@ class VeoliaDriver(BaseWaterDriver):
     async def async_list_contracts(self) -> list[dict[str, str]]:
         """List contracts linked to the Veolia Sirius customer account."""
         data = await self._get("espace-client", params={"type-front": VEOLIA_TYPE_FRONT})
+        self._session_warmed = True
         contracts: list[dict[str, str]] = []
         if not isinstance(data, dict):
             return contracts
@@ -341,17 +346,31 @@ class VeoliaDriver(BaseWaterDriver):
         self, contract_id: str | None = None, days: int = 90
     ) -> dict[str, Any]:
         """Fetch Veolia daily consumption history via Sirius backend."""
-        cid = contract_id
+        cid = str(contract_id or "").strip()
         meter_id: str | None = None
-        if not cid:
+        contracts: list[dict[str, str]] = []
+        # Sirius backend requires GET espace-client on a fresh token before abonnements/{cid}/facturation
+        if not cid or not self._session_warmed:
             contracts = await self.async_list_contracts()
             if contracts:
-                cid = contracts[0]["id"]
-                meter_id = contracts[0].get("meter_id") or None
+                matched = next((c for c in contracts if c["id"] == cid), None) if cid else None
+                chosen = matched or contracts[0]
+                cid = chosen["id"]
+                meter_id = chosen.get("meter_id") or None
         if not cid:
             raise WaterDriverError("No Veolia subscription contract found")
 
-        facturation = await self._get(f"abonnements/{cid}/facturation")
+        try:
+            facturation = await self._get(f"abonnements/{cid}/facturation")
+        except WaterAuthError:
+            # Refresh contract list from espace-client once in case contract_id changed or session wasn't bound
+            contracts = await self.async_list_contracts()
+            if contracts and contracts[0]["id"] != cid:
+                cid = contracts[0]["id"]
+                meter_id = contracts[0].get("meter_id") or meter_id
+                facturation = await self._get(f"abonnements/{cid}/facturation")
+            else:
+                raise
         fact_dict = facturation if isinstance(facturation, dict) else {}
         numero_pds = str(fact_dict.get("numero_pds") or "").strip()
         date_debut = str(fact_dict.get("date_debut_abonnement") or "").strip()
