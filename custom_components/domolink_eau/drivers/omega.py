@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+import logging
+import re
 from typing import Any
 from urllib.parse import urlparse
 
@@ -12,11 +14,21 @@ from ..const import PROVIDER_OMEGA
 from ..models import WaterDailyPoint
 from .base import BaseWaterDriver, WaterAuthError, WaterDriverError, safe_float
 
+_LOGGER = logging.getLogger(__name__)
+
 OMEGA_DEFAULT_PORTAL = "eaureca.carcassonne-agglo.fr"
 
 OMEGA_PORTALS: dict[str, str] = {
     "eaureca.carcassonne-agglo.fr": "Eaureca — Carcassonne Agglo (eaureca.carcassonne-agglo.fr)",
 }
+
+# Known JVS-Mairistem OMEGA Api-Id headers (auto-discovered dynamically for any other portal)
+OMEGA_KNOWN_API_IDS: dict[str, str] = {
+    "eaureca.carcassonne-agglo.fr": "570785d6af8eca72ce41359b949b00a0@iclients-35896-carcassonne",
+}
+
+_API_ID_RE = re.compile(r'["\']Api-Id["\']\s*[:=]\s*["\']([0-9a-fA-F]+@iclients-[^"\']+)["\']')
+_INDEX_JS_RE = re.compile(r'src="(/assets/index-[^"]+\.js)"')
 
 _JSONAPI_HEADERS = {
     "Content-Type": "application/vnd.api+json",
@@ -66,7 +78,9 @@ class OmegaDriver(BaseWaterDriver):
         super().__init__(session, username=username, password=password)
         self.portal = normalize_omega_portal(portal_url)
         self._auth_header: str | None = None
+        self._api_id: str | None = OMEGA_KNOWN_API_IDS.get(self.portal)
         self._app_id: str | None = None
+        self._sso_id: str | None = None
         self._user_id: str | None = None
         self._cached_contracts: list[dict[str, str]] = []
         self._auth_lock = asyncio.Lock()
@@ -75,14 +89,48 @@ class OmegaDriver(BaseWaterDriver):
     def api_base(self) -> str:
         return f"https://{self.portal}/api"
 
+    async def _async_resolve_api_id(self) -> str | None:
+        """Return known Api-Id or dynamically discover it from the portal's public JS bundle."""
+        if self._api_id:
+            return self._api_id
+        try:
+            async with self._session.get(
+                f"https://{self.portal}/public",
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as resp:
+                if resp.status == 200:
+                    html = await resp.text()
+                    m_js = _INDEX_JS_RE.search(html)
+                    if m_js:
+                        js_url = f"https://{self.portal}{m_js.group(1)}"
+                        async with self._session.get(
+                            js_url, timeout=aiohttp.ClientTimeout(total=10)
+                        ) as js_resp:
+                            if js_resp.status == 200:
+                                js_txt = await js_resp.text()
+                                m_id = _API_ID_RE.search(js_txt)
+                                if m_id:
+                                    self._api_id = m_id.group(1)
+                                    return self._api_id
+        except Exception as err:
+            _LOGGER.debug("OMEGA Api-Id auto-discovery skipped for %s: %s", self.portal, err)
+        return self._api_id
+
     def _headers(self, with_auth: bool = True) -> dict[str, str]:
         h = dict(_JSONAPI_HEADERS)
         h["Origin"] = f"https://{self.portal}"
         h["Referer"] = f"https://{self.portal}/"
+        if self._api_id:
+            h["Api-Id"] = self._api_id
         if with_auth and self._auth_header:
             h["Authorization"] = self._auth_header
-        if with_auth and self._app_id:
+        else:
+            # JVS-Mairistem OMEGA requires "Authorization: JWT" on initial signin
+            h["Authorization"] = "JWT"
+        if self._app_id:
             h["App-Id"] = self._app_id
+        if self._sso_id:
+            h["Sso-Id"] = self._sso_id
         return h
 
     def _extract_contracts_from_jsonapi(self, payload: Any) -> list[dict[str, str]]:
@@ -142,6 +190,7 @@ class OmegaDriver(BaseWaterDriver):
             raise WaterAuthError("OMEGA email and password are required")
 
         async with self._auth_lock:
+            await self._async_resolve_api_id()
             body = {
                 "data": {
                     "type": "POICL_Signin",
@@ -158,32 +207,50 @@ class OmegaDriver(BaseWaterDriver):
                     headers=self._headers(with_auth=False),
                     timeout=aiohttp.ClientTimeout(total=15),
                 ) as resp:
-                    if resp.status in (401, 403):
-                        raise WaterAuthError("OMEGA portal rejected email or password")
-                    if resp.status >= 400:
-                        raise WaterDriverError(f"OMEGA auth HTTP {resp.status}")
                     auth_hdr = resp.headers.get("Authorization") or resp.headers.get("authorization")
                     app_id = resp.headers.get("App-Id") or resp.headers.get("app-id")
+                    sso_id = resp.headers.get("Sso-Id") or resp.headers.get("sso-id")
+                    if resp.status in (401, 403, 412):
+                        body_txt = await resp.text()
+                        _LOGGER.warning(
+                            "OMEGA (%s) auth rejected HTTP %s: %s",
+                            self.portal,
+                            resp.status,
+                            body_txt[:200],
+                        )
+                        raise WaterAuthError("OMEGA portal rejected email or password")
+                    if resp.status >= 400:
+                        body_txt = await resp.text()
+                        _LOGGER.warning(
+                            "OMEGA (%s) auth HTTP %s: %s",
+                            self.portal,
+                            resp.status,
+                            body_txt[:200],
+                        )
+                        raise WaterDriverError(f"OMEGA auth HTTP {resp.status}")
                     data = await resp.json(content_type=None)
             except (WaterAuthError, WaterDriverError):
                 raise
             except Exception as err:
+                _LOGGER.warning("OMEGA (%s) auth exception: %s", self.portal, err)
                 raise WaterDriverError(f"OMEGA auth failed: {err}") from err
 
-            if not auth_hdr:
+            if not auth_hdr or auth_hdr.strip().lower() in ('jwt id=""', "jwt"):
                 # Some portals return token inside JSON:API attributes (POICL_UserToken)
                 d_obj = data.get("data") if isinstance(data, dict) else None
                 attrs = d_obj.get("attributes") if isinstance(d_obj, dict) else {}
                 tok = str((attrs or {}).get("utok_token") or (attrs or {}).get("token") or "")
                 if tok:
-                    auth_hdr = tok if tok.lower().startswith("bearer ") else f"Bearer {tok}"
+                    auth_hdr = tok if tok.lower().startswith(("bearer ", "jwt ")) else f"Bearer {tok}"
 
-            if not auth_hdr:
-                raise WaterAuthError("OMEGA signin succeeded without Authorization token")
+            if not auth_hdr or auth_hdr.strip().lower() in ('jwt id=""', "jwt"):
+                raise WaterAuthError("OMEGA signin succeeded without valid Authorization token")
 
             self._auth_header = auth_hdr
             if app_id:
                 self._app_id = app_id
+            if sso_id:
+                self._sso_id = sso_id
 
             if isinstance(data, dict):
                 d_obj = data.get("data")
