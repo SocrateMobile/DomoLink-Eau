@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "domolink_eau"
 NAME = "DomoLink Eau"
-VERSION = "1.0.8"
+VERSION = "1.0.9"
 
 PLATFORMS: list[str] = [
     "sensor",
