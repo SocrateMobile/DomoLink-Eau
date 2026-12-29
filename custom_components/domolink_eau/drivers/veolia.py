@@ -413,18 +413,45 @@ class VeoliaDriver(BaseWaterDriver):
                     dt_str = str(r.get("dateReleve") or r.get("date") or r.get("jour") or "")[:10]
                     if not dt_str:
                         continue
-                    liters = safe_float(r.get("volumeLitre") or r.get("liters") or r.get("consommationLitre"))
-                    if liters is None:
-                        m3 = safe_float(
-                            r.get("volume")
-                            or r.get("consommation")
-                            or r.get("volume_m3")
-                            or r.get("value")
+                    raw_l = (
+                        r.get("volumeLitre")
+                        if r.get("volumeLitre") is not None
+                        else (
+                            r.get("liters")
+                            if r.get("liters") is not None
+                            else r.get("consommationLitre")
                         )
-                        liters = m3 * 1000.0 if m3 is not None else 0.0
-                    idx = safe_float(r.get("index") or r.get("indexReleve") or r.get("index_m3"))
+                    )
+                    liters = safe_float(raw_l)
+                    if liters is None:
+                        raw_m3 = (
+                            r.get("volume")
+                            if r.get("volume") is not None
+                            else (
+                                r.get("consommation")
+                                if r.get("consommation") is not None
+                                else (
+                                    r.get("volume_m3")
+                                    if r.get("volume_m3") is not None
+                                    else r.get("value")
+                                )
+                            )
+                        )
+                        m3 = safe_float(raw_m3)
+                        liters = m3 * 1000.0 if m3 is not None else None
+                    idx = safe_float(
+                        r.get("index")
+                        if r.get("index") is not None
+                        else (
+                            r.get("indexReleve")
+                            if r.get("indexReleve") is not None
+                            else r.get("index_m3")
+                        )
+                    )
                     if idx is not None:
                         latest_index = idx
+                    if liters is None:
+                        continue
                     history_by_date[dt_str] = WaterDailyPoint(
                         date=dt_str,
                         liters=round(liters, 1),

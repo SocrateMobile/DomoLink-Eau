@@ -128,49 +128,101 @@ def test_veolia_driver() -> None:
 
 
 def test_suez_toutsurmoneau_driver() -> None:
-    """Verify Suez CSRF login, positive auth check, PDS auto-discovery, and multi-month statJournaliere."""
-    seen_csrf: list[str] = []
-    seen_months: list[str] = []
+    """Verify Suez escaped-JSON CSRF login, tsme_user_login fields, telemetry API, and expired-session re-auth."""
+    from custom_components.domolink_eau.drivers.base import WaterAuthError, WaterDriverError
+    import pytest
+
+    seen_payloads: list[dict] = []
+    seen_telemetry_calls: list[dict] = []
+    login_count = 0
+    expired_once = False
 
     def handler(method: str, url: str, kwargs: dict) -> FakeHttpResponse:
+        nonlocal login_count, expired_once
         if "je-me-connecte" in url and method == "GET":
             return FakeHttpResponse(
                 200,
-                '<form><input type="hidden" name="_csrf_token" value="csrf_suez_123"/></form>',
+                r'<script>var cfg = "{\u0022csrfToken\u0022\u003A\u0022csrf_suez_123\u0022,\u0022targetUrl\u0022\u003A\u0022/mon-compte-en-ligne\u0022}";</script>',
                 cookies={"PHPSESSID": "suez_init"},
             )
         if "je-me-connecte" in url and method == "POST":
+            login_count += 1
             data = kwargs.get("data") or {}
-            seen_csrf.append(str(data.get("_csrf_token") or ""))
+            seen_payloads.append(dict(data))
             return FakeHttpResponse(
                 200,
                 '<a href="/mon-compte-en-ligne/deconnexion">Déconnexion</a>',
-                cookies={"PHPSESSID": "suez_sess"},
+                cookies={"eZSESSID": f"suez_sess_{login_count}"},
             )
-        if "historique-de-consommation-tr" in url:
-            return FakeHttpResponse(200, '<script>var id_PDS = "1234567890";</script>')
-        if "statJournaliere" in url:
-            seen_months.append(url.split("statJournaliere/")[1])
-            return FakeHttpResponse(200, [["2026-12-08", 0.285, 310.285]])
+        if "meters-list" in url:
+            if not expired_once:
+                # Simulate an expired session redirected to je-me-connecte
+                expired_once = True
+                resp = FakeHttpResponse(200, "<html>login page</html>")
+                resp.url = "https://www.toutsurmoneau.fr/mon-compte-en-ligne/je-me-connecte"
+                return resp
+            return FakeHttpResponse(
+                200,
+                {
+                    "code": "00",
+                    "message": "OK",
+                    "content": {
+                        "clientCompteursPro": [
+                            {"compteursPro": [{"idPDS": "1234567890"}]}
+                        ]
+                    },
+                },
+            )
+        if "cel-consumption/telemetry" in url:
+            seen_telemetry_calls.append(dict(kwargs.get("params") or {}))
+            return FakeHttpResponse(
+                200,
+                {
+                    "code": "00",
+                    "message": "OK",
+                    "content": {
+                        "measures": [
+                            {"date": "2026-12-08 00:00:00", "volume": 0.285, "index": 310.285},
+                            {"date": "2026-12-09 00:00:00", "volume": None, "index": None},
+                        ]
+                    },
+                },
+            )
         return FakeHttpResponse(404, {})
 
     drv = SuezDriver(FakeClientSession(handler), "u@ex.fr", "pw")  # type: ignore[arg-type]
     res = asyncio.run(drv.async_fetch_consumption(days=90))
-    assert seen_csrf == ["csrf_suez_123"]
-    assert len(seen_months) >= 3  # fetched every month from start_dt up to today
+    assert login_count == 2  # initial login + automatic re-login after redirect to je-me-connecte
+    assert seen_payloads[0] == {
+        "_csrf_token": "csrf_suez_123",
+        "tsme_user_login[_username]": "u@ex.fr",
+        "tsme_user_login[_password]": "pw",
+    }
+    assert len(seen_telemetry_calls) >= 3  # fetched every month from start_dt up to today
     assert res["contract_id"] == "1234567890"
     assert res["index_m3"] == 310.285
+    # Missing-volume day (2026-12-09) must be omitted, not turned into 0 L
+    assert len(res["history"]) == 1
+    assert res["history"][0].date == "2026-12-08"
     assert res["history"][0].liters == 285.0
 
-    # Verify a failed login (200 with no positive auth marker) raises WaterAuthError
-    from custom_components.domolink_eau.drivers.base import WaterAuthError
-    import pytest
+    # Verify missing CSRF token raises WaterDriverError (not WaterAuthError)
+    def no_token_handler(method: str, url: str, kwargs: dict) -> FakeHttpResponse:
+        return FakeHttpResponse(200, "<html>no token here</html>")
 
+    no_tok_drv = SuezDriver(FakeClientSession(no_token_handler), "u@ex.fr", "pw")  # type: ignore[arg-type]
+    with pytest.raises(WaterDriverError):
+        asyncio.run(no_tok_drv.async_authenticate())
+
+    # Verify a failed login (200 with no positive auth marker) raises WaterAuthError
     def bad_handler(method: str, url: str, kwargs: dict) -> FakeHttpResponse:
         if "je-me-connecte" in url and method == "GET":
-            return FakeHttpResponse(200, '<input name="_csrf_token" value="tok"/>')
+            return FakeHttpResponse(
+                200,
+                r'{"csrfToken":"tok_abc"}',
+            )
         if "je-me-connecte" in url and method == "POST":
-            return FakeHttpResponse(200, '<form><input type="password" name="_password"/></form>')
+            return FakeHttpResponse(200, '<form><input type="password" name="tsme_user_login[_password]"/></form>')
         return FakeHttpResponse(404, {})
 
     bad_drv = SuezDriver(FakeClientSession(bad_handler), "u@ex.fr", "wrong")  # type: ignore[arg-type]

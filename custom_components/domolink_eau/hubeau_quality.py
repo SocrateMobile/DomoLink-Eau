@@ -65,10 +65,10 @@ def parse_hubeau_quality_rows(rows: list[dict[str, Any]]) -> WaterQualityInfo:
     phys = str(latest.get("conformite_limites_pc_prelevement") or "").strip().upper()
 
     def _map_conformity(code: str) -> bool | None:
-        """Map Hub'Eau conformity code: C -> True, N/D -> False, S/empty -> None."""
-        if code == "C":
+        """Map Hub'Eau conformity code: C/D -> True, N -> False, S/empty -> None."""
+        if code in ("C", "D"):
             return True
-        if code in ("N", "D"):
+        if code == "N":
             return False
         # "S" (Sans objet / not tested in this sample) or empty -> not applicable
         return None

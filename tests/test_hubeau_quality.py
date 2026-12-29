@@ -88,8 +88,8 @@ def test_async_fetch_water_quality_accepts_http_206_partial_content() -> None:
     assert q.conform_bacterio is True
 
 
-def test_parse_hubeau_conformity_code_s_is_none_and_n_is_false() -> None:
-    """Hub'Eau code S (not applicable) must map to None, not False; only N/D map to False."""
+def test_parse_hubeau_conformity_code_s_is_none_d_is_true_and_n_is_false() -> None:
+    """Hub'Eau code S maps to None, C and D (derogation compliant) map to True, only N maps to False."""
     rows_carcassonne = [
         {
             "date_prelevement": "2026-12-20T09:00:00Z",
@@ -101,6 +101,18 @@ def test_parse_hubeau_conformity_code_s_is_none_and_n_is_false() -> None:
     info = parse_hubeau_quality_rows(rows_carcassonne)
     assert info.conform_bacterio is None
     assert info.conform_physico is True
+
+    rows_cagny = [
+        {
+            "date_prelevement": "2026-12-20T09:00:00Z",
+            "conformite_limites_bact_prelevement": "C",
+            "conformite_limites_pc_prelevement": "D",
+            "conclusion_conformite_prelevement": "Eau pouvant être consommée sans restriction",
+        }
+    ]
+    info_d = parse_hubeau_quality_rows(rows_cagny)
+    assert info_d.conform_bacterio is True
+    assert info_d.conform_physico is True
 
     rows_non_compliant = [
         {

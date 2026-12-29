@@ -259,11 +259,14 @@ class SedifDriver(BaseWaterDriver):
                 continue
             liters = safe_float(r.get("liters") if r.get("liters") is not None else r.get("volumeLiters"))
             if liters is None:
-                m3_day = safe_float(r.get("volumeM3") or r.get("consumption"))
-                liters = m3_day * 1000.0 if m3_day is not None else 0.0
-            idx_m3 = safe_float(r.get("indexM3") or r.get("index"))
+                raw_m3 = r.get("volumeM3") if r.get("volumeM3") is not None else r.get("consumption")
+                m3_day = safe_float(raw_m3)
+                liters = m3_day * 1000.0 if m3_day is not None else None
+            idx_m3 = safe_float(r.get("indexM3") if r.get("indexM3") is not None else r.get("index"))
             if idx_m3 is not None:
                 latest_index = idx_m3
+            if liters is None:
+                continue
             history.append(
                 WaterDailyPoint(
                     date=dt_str,

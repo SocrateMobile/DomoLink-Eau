@@ -1,7 +1,7 @@
 """Leak detection & Home Assistant Energy Dashboard long-term statistics importer."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any
 
@@ -68,6 +68,48 @@ def _coerce_utc_datetime(value: Any) -> datetime | None:
         return None
 
 
+def _iter_contiguous_points(
+    history: list[WaterDailyPoint],
+    last_start: datetime | None = None,
+) -> list[tuple[datetime, WaterDailyPoint]]:
+    """Return deduplicated daily points in chronological order, stopping at the first missing day.
+
+    When ``last_start`` is provided, starts from ``last_start + 1 day`` and stops at the
+    first missing day so late-arriving readings can still be imported on a later refresh.
+    """
+    by_date: dict[str, WaterDailyPoint] = {}
+    for pt in history:
+        if pt.date:
+            by_date[pt.date] = pt
+
+    parsed: list[tuple[datetime, WaterDailyPoint]] = []
+    for dt_str in sorted(by_date):
+        try:
+            dt = datetime.strptime(dt_str, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        parsed.append((dt, by_date[dt_str]))
+
+    if not parsed:
+        return []
+
+    selected: list[tuple[datetime, WaterDailyPoint]] = []
+    expected_dt: datetime | None = (
+        last_start + timedelta(days=1) if last_start is not None else None
+    )
+
+    for dt, pt in parsed:
+        if last_start is not None and dt <= last_start:
+            continue
+        if expected_dt is not None and dt > expected_dt:
+            # Stop at the first missing day so late readings can be added later
+            break
+        selected.append((dt, pt))
+        expected_dt = dt + timedelta(days=1)
+
+    return selected
+
+
 def build_cumulative_m3_statistics(
     history: list[WaterDailyPoint],
     current_index_m3: float | None = None,
@@ -77,22 +119,18 @@ def build_cumulative_m3_statistics(
     """Build hourly-aligned cumulative m³ statistics points for HA Recorder.
 
     When ``last_start`` and ``last_sum`` are provided (from ``get_last_statistics``),
-    only days strictly newer than ``last_start`` are emitted and the running sum
-    continues monotonically from ``last_sum`` so a moving fetch window never
-    corrupts existing Recorder history.
+    only contiguous days strictly newer than ``last_start`` are emitted (stopping at
+    the first missing day) and the running sum continues monotonically from ``last_sum``
+    so a moving fetch window or late-arriving reading never corrupts existing history.
     """
     if not history:
         return []
 
-    ordered = sorted(history, key=lambda p: p.date)
-
     if last_start is not None and last_sum is not None:
+        contiguous = _iter_contiguous_points(history, last_start=last_start)
         running_sum = float(last_sum)
         points: list[dict[str, Any]] = []
-        for p in ordered:
-            dt = datetime.strptime(p.date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-            if dt <= last_start:
-                continue
+        for dt, p in contiguous:
             delta_m3 = max(0.0, p.liters) / 1000.0
             running_sum += delta_m3
             sum_val = round(running_sum, 4)
@@ -102,24 +140,26 @@ def build_cumulative_m3_statistics(
             )
         return points
 
-    # First import (no prior stored statistics): use absolute meter index if all points have it
-    has_abs = all(p.index_m3 is not None for p in ordered)
+    # First import (no prior stored statistics): stop at any missing day so late readings aren't skipped
+    contiguous = _iter_contiguous_points(history, last_start=None)
+    if not contiguous:
+        return []
+
+    has_abs = all(p.index_m3 is not None for _, p in contiguous)
     points = []
 
     if has_abs:
-        for p in ordered:
-            dt = datetime.strptime(p.date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        for dt, p in contiguous:
             val = round(float(p.index_m3), 4)
             delta_m3 = max(0.0, p.liters) / 1000.0
             points.append({"start": dt, "state": val, "sum": val, "delta_m3": delta_m3})
         return points
 
-    total_m3 = sum(max(0.0, p.liters) / 1000.0 for p in ordered)
+    total_m3 = sum(max(0.0, p.liters) / 1000.0 for _, p in contiguous)
     running_sum = max(0.0, (current_index_m3 or total_m3) - total_m3)
-    for p in ordered:
+    for dt, p in contiguous:
         delta_m3 = max(0.0, p.liters) / 1000.0
         running_sum += delta_m3
-        dt = datetime.strptime(p.date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
         val = round(running_sum, 4)
         points.append({"start": dt, "state": val, "sum": val, "delta_m3": delta_m3})
     return points
@@ -127,13 +167,17 @@ def build_cumulative_m3_statistics(
 
 async def _async_get_last_stat(
     hass: HomeAssistant, statistic_id: str
-) -> tuple[datetime | None, float | None]:
-    """Read the last stored row for ``statistic_id`` via Recorder get_last_statistics."""
+) -> tuple[bool, datetime | None, float | None]:
+    """Read the last stored row for ``statistic_id`` via Recorder get_last_statistics.
+
+    Returns ``(ok, last_start, last_sum)``. ``ok`` is False when Recorder cannot be
+    queried, signalling the caller to skip importing rather than overwriting history.
+    """
     try:
         from homeassistant.components.recorder import get_instance
         from homeassistant.components.recorder.statistics import get_last_statistics
     except ImportError:
-        return None, None
+        return False, None, None
 
     try:
         recorder = get_instance(hass)
@@ -141,19 +185,23 @@ async def _async_get_last_stat(
             get_last_statistics, hass, 1, statistic_id, True, {"sum", "state"}
         )
     except Exception as err:
-        _LOGGER.debug("Could not read last statistics for %s: %s", statistic_id, err)
-        return None, None
+        _LOGGER.warning(
+            "Skipping statistics import for %s: failed to read last statistics: %s",
+            statistic_id,
+            err,
+        )
+        return False, None, None
 
     entries = last_stats.get(statistic_id) if isinstance(last_stats, dict) else None
     if not entries:
-        return None, None
+        return True, None, None
     last_row = entries[0]
     last_start = _coerce_utc_datetime(last_row.get("start"))
     raw_sum = last_row.get("sum")
     if raw_sum is None:
         raw_sum = last_row.get("state")
     last_sum = float(raw_sum) if raw_sum is not None else None
-    return last_start, last_sum
+    return True, last_start, last_sum
 
 
 async def async_import_water_statistics(
@@ -176,7 +224,10 @@ async def async_import_water_statistics(
         _LOGGER.debug("Recorder statistics API unavailable in current environment")
         return 0
 
-    last_start, last_sum = await _async_get_last_stat(hass, statistic_id)
+    ok, last_start, last_sum = await _async_get_last_stat(hass, statistic_id)
+    if not ok:
+        return 0
+
     rows = build_cumulative_m3_statistics(
         history,
         current_index_m3=current_index_m3,
@@ -222,14 +273,14 @@ async def async_import_water_statistics(
             if "_water_index" in statistic_id
             else f"{statistic_id}_cost"
         )
-        cost_last_start, cost_last_sum = await _async_get_last_stat(hass, cost_stat_id)
+        cost_ok, cost_last_start, cost_last_sum = await _async_get_last_stat(hass, cost_stat_id)
+        if not cost_ok:
+            return imported_count
+
         cost_data: list[StatisticData] = []
         if cost_last_start is not None and cost_last_sum is not None:
             cost_running = float(cost_last_sum)
-            for p in sorted(history, key=lambda pt: pt.date):
-                dt = datetime.strptime(p.date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-                if dt <= cost_last_start:
-                    continue
+            for dt, p in _iter_contiguous_points(history, last_start=cost_last_start):
                 delta_eur = (max(0.0, p.liters) / 1000.0) * price_per_m3
                 cost_running += delta_eur
                 val_eur = round(cost_running, 4)

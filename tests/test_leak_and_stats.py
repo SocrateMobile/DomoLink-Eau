@@ -53,3 +53,83 @@ def test_build_cumulative_m3_statistics_continues_from_last_stat() -> None:
     assert rows[0]["sum"] == 100.65
     assert rows[1]["start"] == datetime(2026, 12, 4, tzinfo=timezone.utc)
     assert rows[1]["sum"] == 100.9
+
+
+def test_build_cumulative_m3_statistics_stops_at_first_missing_day() -> None:
+    """When a day is missing (late reading), stop importing at the gap so it can be added later."""
+    from datetime import datetime, timezone
+
+    # 2026-12-03 is missing; 2026-12-04 arrived early
+    history = [
+        WaterDailyPoint(date="2026-12-01", liters=200.0),
+        WaterDailyPoint(date="2026-12-02", liters=300.0),
+        WaterDailyPoint(date="2026-12-04", liters=250.0),
+    ]
+    last_start = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    rows = build_cumulative_m3_statistics(history, last_start=last_start, last_sum=100.5)
+    assert rows == []
+
+    # First import also stops at the first missing day
+    first_rows = build_cumulative_m3_statistics(history, current_index_m3=100.5)
+    assert [r["start"] for r in first_rows] == [
+        datetime(2026, 12, 1, tzinfo=timezone.utc),
+        datetime(2026, 12, 2, tzinfo=timezone.utc),
+    ]
+
+
+def test_async_import_skips_when_last_stat_read_fails() -> None:
+    """If get_last_statistics fails, skip import instead of rewriting from a new baseline."""
+    import asyncio
+    import sys
+    import types
+
+    from custom_components.domolink_eau.statistics_importer import async_import_water_statistics
+
+    added: list[object] = []
+
+    rec_mod = types.ModuleType("homeassistant.components.recorder")
+
+    class _BadRecorder:
+        async def async_add_executor_job(self, fn, *args):
+            raise RuntimeError("DB busy")
+
+    rec_mod.get_instance = lambda hass: _BadRecorder()
+
+    models_mod = types.ModuleType("homeassistant.components.recorder.models")
+    models_mod.StatisticData = lambda **kw: kw
+    models_mod.StatisticMetaData = lambda **kw: kw
+
+    stats_mod = types.ModuleType("homeassistant.components.recorder.statistics")
+    stats_mod.get_last_statistics = lambda *a, **kw: {}
+    stats_mod.async_add_external_statistics = lambda hass, meta, data: added.append((meta, data))
+
+    saved = {
+        k: sys.modules.get(k)
+        for k in (
+            "homeassistant.components.recorder",
+            "homeassistant.components.recorder.models",
+            "homeassistant.components.recorder.statistics",
+        )
+    }
+    try:
+        sys.modules["homeassistant.components.recorder"] = rec_mod
+        sys.modules["homeassistant.components.recorder.models"] = models_mod
+        sys.modules["homeassistant.components.recorder.statistics"] = stats_mod
+
+        count = asyncio.run(
+            async_import_water_statistics(
+                object(),  # type: ignore[arg-type]
+                "domolink_eau:test_water_index",
+                "Test",
+                [WaterDailyPoint(date="2026-12-01", liters=200.0)],
+                price_per_m3=4.5,
+            )
+        )
+        assert count == 0
+        assert added == []
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v

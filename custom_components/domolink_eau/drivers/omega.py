@@ -368,7 +368,7 @@ class OmegaDriver(BaseWaterDriver):
                 )
             )
             val_l = safe_float(attrs.get("litres") if attrs.get("litres") is not None else attrs.get("liters"))
-            liters = val_l if val_l is not None else ((val_m3 * 1000.0) if val_m3 is not None else 0.0)
+            liters = val_l if val_l is not None else ((val_m3 * 1000.0) if val_m3 is not None else None)
             idx = safe_float(
                 attrs.get("index")
                 if attrs.get("index") is not None
@@ -376,6 +376,8 @@ class OmegaDriver(BaseWaterDriver):
             )
             if idx is not None:
                 latest_index = idx
+            if liters is None:
+                continue
             history.append(
                 WaterDailyPoint(
                     date=dt_str,

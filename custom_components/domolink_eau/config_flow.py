@@ -238,7 +238,7 @@ class DomoLinkEauConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._draft[CONF_OMEGA_PORTAL] = normalize_omega_portal(
                     str(user_input.get(CONF_OMEGA_PORTAL) or self._draft.get(CONF_OMEGA_PORTAL) or OMEGA_DEFAULT_PORTAL)
                 )
-            session = async_create_clientsession(self.hass)
+            session = async_create_clientsession(self.hass, auto_cleanup=False)
             driver = create_water_driver(session, self._draft, hass=self.hass)
             try:
                 await driver.async_authenticate()
@@ -248,8 +248,8 @@ class DomoLinkEauConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except WaterDriverError:
                 errors["base"] = "cannot_connect"
             finally:
-                if hasattr(session, "close") and not getattr(session, "closed", False):
-                    await session.close()
+                if hasattr(session, "detach") and not getattr(session, "closed", False):
+                    session.detach()
 
             if not errors:
                 if provider == PROVIDER_SUEZ and not self._contracts:
@@ -395,7 +395,7 @@ class DomoLinkEauConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             updated = dict(entry_data)
             updated[CONF_USERNAME] = str(user_input.get(CONF_USERNAME) or "").strip()
             updated[CONF_PASSWORD] = str(user_input.get(CONF_PASSWORD) or "")
-            session = async_create_clientsession(self.hass)
+            session = async_create_clientsession(self.hass, auto_cleanup=False)
             driver = create_water_driver(session, updated, hass=self.hass)
             try:
                 await driver.async_authenticate()
@@ -412,8 +412,8 @@ class DomoLinkEauConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     },
                 )
             finally:
-                if hasattr(session, "close") and not getattr(session, "closed", False):
-                    await session.close()
+                if hasattr(session, "detach") and not getattr(session, "closed", False):
+                    session.detach()
 
         schema = vol.Schema(
             {
