@@ -323,9 +323,10 @@ class SaurDriver(BaseWaterDriver):
                 except WaterDriverError as err:
                     _LOGGER.debug("Saur GET %s skipped: %s", path, err)
 
-        # 3. Fetch official lastMeterIndexValue from delivery_points / meters / meter_readings
+        # 3. Fetch official meter index from /meter_indexes/last (confirmed on Saur B2C API) + fallbacks
         if latest_index is None:
             for meta_path in (
+                f"deli/section_subscriptions/{sec_id}/meter_indexes/last",
                 f"deli/section_subscriptions/{sec_id}/delivery_points",
                 f"deli/section_subscriptions/{sec_id}/meters",
                 f"deli/section_subscription/{sec_id}/meter_readings",
