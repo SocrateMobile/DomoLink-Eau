@@ -153,6 +153,43 @@ class SaurDriver(BaseWaterDriver):
         except Exception as err:
             raise WaterDriverError(f"Saur request error on {path}: {err}") from err
 
+    async def _post(
+        self,
+        path: str,
+        payload: dict[str, Any],
+        *,
+        retry_auth: bool = True,
+    ) -> Any:
+        if not self._access_token:
+            await self.async_authenticate()
+
+        headers = {
+            "Authorization": f"Bearer {self._access_token}",
+            "Origin": self._origin,
+            "Referer": f"{self._origin}/",
+            "Accept": "application/json",
+        }
+        try:
+            async with self._session.post(
+                f"{BASE_SAUR}/{path.lstrip('/')}",
+                json=payload,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=15),
+            ) as resp:
+                if resp.status == 401 and retry_auth:
+                    self._access_token = None
+                    await self.async_authenticate()
+                    return await self._post(path, payload, retry_auth=False)
+                if resp.status in (401, 403):
+                    raise WaterAuthError(f"Saur unauthorized on POST {path}")
+                if resp.status >= 400:
+                    raise WaterDriverError(f"Saur HTTP {resp.status} on POST {path}")
+                return await resp.json(content_type=None)
+        except (WaterAuthError, WaterDriverError):
+            raise
+        except Exception as err:
+            raise WaterDriverError(f"Saur POST error on {path}: {err}") from err
+
     async def async_list_contracts(self) -> list[dict[str, str]]:
         """List Saur section_subscription contracts."""
         if not self._access_token:
@@ -193,15 +230,39 @@ class SaurDriver(BaseWaterDriver):
         rows: list[Any] = []
         latest_index: float | None = None
 
+        def _find_index_recursive(obj: Any, depth: int = 0) -> float | None:
+            if depth > 4 or obj is None:
+                return None
+            if isinstance(obj, dict):
+                for ik in (
+                    "lastMeterIndexValue",
+                    "lastIndex",
+                    "meterIndex",
+                    "lastReadingIndex",
+                    "currentIndex",
+                    "indexValue",
+                    "index",
+                ):
+                    if obj.get(ik) is not None and not isinstance(obj.get(ik), (dict, list, bool)):
+                        val = safe_float(obj.get(ik))
+                        if val is not None and val >= 0:
+                            return val
+                for v in obj.values():
+                    if isinstance(v, (dict, list)):
+                        found = _find_index_recursive(v, depth + 1)
+                        if found is not None:
+                            return found
+            elif isinstance(obj, list):
+                for item in obj:
+                    found = _find_index_recursive(item, depth + 1)
+                    if found is not None:
+                        return found
+            return None
+
         def _extract_rows(payload: Any) -> tuple[list[Any], float | None]:
             found_rows: list[Any] = []
-            found_idx: float | None = None
+            found_idx = _find_index_recursive(payload)
             if isinstance(payload, dict):
-                for idx_key in ("lastMeterIndexValue", "lastIndex", "index", "meterIndex"):
-                    if payload.get(idx_key) is not None:
-                        found_idx = safe_float(payload.get(idx_key))
-                        if found_idx is not None:
-                            break
                 for key in ("consumptions", "data", "items", "readings", "meterReadings"):
                     val = payload.get(key)
                     if isinstance(val, list) and val:
@@ -211,12 +272,6 @@ class SaurDriver(BaseWaterDriver):
                 if payload and isinstance(payload[0], dict) and "consumptions" in payload[0]:
                     for blk in payload:
                         if isinstance(blk, dict):
-                            if found_idx is None:
-                                found_idx = safe_float(
-                                    blk.get("lastMeterIndexValue")
-                                    if blk.get("lastMeterIndexValue") is not None
-                                    else blk.get("lastIndex")
-                                )
                             c_list = blk.get("consumptions")
                             if isinstance(c_list, list):
                                 found_rows.extend(c_list)
@@ -224,37 +279,26 @@ class SaurDriver(BaseWaterDriver):
                     found_rows = payload
             return found_rows, found_idx
 
-        auth_headers = {
-            "Authorization": f"Bearer {self._access_token}",
-            "Origin": self._origin,
-            "Referer": f"{self._origin}/",
-            "Accept": "application/json",
-        }
-
         # 1. Official Saur widget endpoint: POST /deli/section_subscriptions/consumptions/monthly
-        # Query previous month + current month to get ~30-60 days of daily bars
+        # Uses _post() with automatic 401 token refresh & retry
         for target_dt in (prev_month_dt, end_dt):
             try:
-                async with self._session.post(
-                    f"{BASE_SAUR}/deli/section_subscriptions/consumptions/monthly",
-                    json={
+                post_data = await self._post(
+                    "deli/section_subscriptions/consumptions/monthly",
+                    {
                         "sectionSubscriptionIds": [sec_id],
                         "year": target_dt.year,
                         "month": target_dt.month,
                         "day": target_dt.day,
                     },
-                    headers=auth_headers,
-                    timeout=aiohttp.ClientTimeout(total=15),
-                ) as resp:
-                    if resp.status < 400:
-                        post_data = await resp.json(content_type=None)
-                        c_rows, c_idx = _extract_rows(post_data)
-                        if c_idx is not None and latest_index is None:
-                            latest_index = c_idx
-                        if c_rows:
-                            data = post_data
-                            rows.extend(c_rows)
-            except Exception as err:
+                )
+                c_rows, c_idx = _extract_rows(post_data)
+                if c_idx is not None and latest_index is None:
+                    latest_index = c_idx
+                if c_rows:
+                    data = post_data
+                    rows.extend(c_rows)
+            except WaterDriverError as err:
                 _LOGGER.debug("Saur POST monthly (%s-%s) skipped: %s", target_dt.year, target_dt.month, err)
 
         # 2. Fallback to GET endpoints (weekly, monthly, yearly, bare consumptions)
@@ -279,30 +323,20 @@ class SaurDriver(BaseWaterDriver):
                 except WaterDriverError as err:
                     _LOGGER.debug("Saur GET %s skipped: %s", path, err)
 
-        # 3. Fetch official lastMeterIndexValue from delivery_points / meter_readings
+        # 3. Fetch official lastMeterIndexValue from delivery_points / meters / meter_readings
         if latest_index is None:
             for meta_path in (
                 f"deli/section_subscriptions/{sec_id}/delivery_points",
+                f"deli/section_subscriptions/{sec_id}/meters",
                 f"deli/section_subscription/{sec_id}/meter_readings",
                 f"deli/section_subscriptions/{sec_id}",
+                f"deli/section_subscription/{sec_id}",
             ):
                 try:
                     m_data = await self._get(meta_path)
-                    m_rows, m_idx = _extract_rows(m_data)
+                    m_idx = _find_index_recursive(m_data)
                     if m_idx is not None:
                         latest_index = m_idx
-                        break
-                    for mr in m_rows:
-                        if isinstance(mr, dict):
-                            for ik in ("lastMeterIndexValue", "index", "lastIndex", "value"):
-                                if mr.get(ik) is not None:
-                                    idx_val = safe_float(mr.get(ik))
-                                    if idx_val is not None:
-                                        latest_index = idx_val
-                                        break
-                            if latest_index is not None:
-                                break
-                    if latest_index is not None:
                         break
                 except WaterDriverError:
                     continue
@@ -363,19 +397,15 @@ class SaurDriver(BaseWaterDriver):
         if not history or all(p.liters == 0.0 for p in history):
             yearly_rows: list[Any] = []
             try:
-                async with self._session.post(
-                    f"{BASE_SAUR}/deli/section_subscriptions/consumptions/yearly",
-                    json={"sectionSubscriptionIds": [sec_id], "year": end_dt.year},
-                    headers=auth_headers,
-                    timeout=aiohttp.ClientTimeout(total=15),
-                ) as resp:
-                    if resp.status < 400:
-                        y_data = await resp.json(content_type=None)
-                        y_rows, y_idx = _extract_rows(y_data)
-                        if y_idx is not None and latest_index is None:
-                            latest_index = y_idx
-                        yearly_rows = y_rows
-            except Exception as err:
+                y_data = await self._post(
+                    "deli/section_subscriptions/consumptions/yearly",
+                    {"sectionSubscriptionIds": [sec_id], "year": end_dt.year},
+                )
+                y_rows, y_idx = _extract_rows(y_data)
+                if y_idx is not None and latest_index is None:
+                    latest_index = y_idx
+                yearly_rows = y_rows
+            except WaterDriverError as err:
                 _LOGGER.debug("Saur POST yearly skipped: %s", err)
 
             if not yearly_rows:

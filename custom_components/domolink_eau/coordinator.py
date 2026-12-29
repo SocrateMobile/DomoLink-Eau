@@ -106,7 +106,7 @@ class DomoLinkEauCoordinator(DataUpdateCoordinator[WaterSnapshot]):
         )
 
     async def async_import_history(self) -> int:
-        """Import daily cumulative m³ statistics into HA Recorder for Energy Dashboard."""
+        """Import daily cumulative m³ (+ EUR cost) statistics into HA Recorder for Energy Dashboard."""
         if self.data is None or not self.data.daily_history:
             return 0
         stat_id = f"{DOMAIN}:{self.unique_water_id}_water_index"
@@ -116,6 +116,7 @@ class DomoLinkEauCoordinator(DataUpdateCoordinator[WaterSnapshot]):
             name=f"Eau {self.commune_name}",
             history=self.data.daily_history,
             current_index_m3=self.data.index_m3,
+            price_per_m3=self.data.contract.price_per_m3,
         )
 
     async def _async_update_data(self) -> WaterSnapshot:
@@ -147,7 +148,31 @@ class DomoLinkEauCoordinator(DataUpdateCoordinator[WaterSnapshot]):
                 raise UpdateFailed(f"Portal error on {self.provider}: {err}") from err
 
         history = raw.get("history") or []
+        prev_snap = self.data
+        has_real_history = any(p.liters > 0 for p in history)
+        prev_had_real = bool(prev_snap and any(p.liters > 0 for p in (prev_snap.daily_history or [])))
+
+        # Anti-drop guard: never overwrite real monthly/daily telemetry with a transient empty/zero response
+        if not has_real_history and prev_had_real and prev_snap is not None:
+            _LOGGER.debug(
+                "DomoLink Eau (%s): réponse temporaire vide/zéro ignorée, conservation des dernières données réelles (%s)",
+                self.provider,
+                prev_snap.last_reading_date,
+            )
+            history = list(prev_snap.daily_history)
+            if raw.get("index_m3") is None:
+                raw["index_m3"] = prev_snap.index_m3
+            if prev_snap.last_reading_date:
+                raw["last_reading_date"] = prev_snap.last_reading_date
+            has_real_history = True
+
         daily_l, month_m3, year_m3, last_date = self.driver.summarize_history(history)
+        if not has_real_history:
+            # Avoid publishing fake 0.0 m³ on total_increasing/total sensors when only placeholder zero rows exist
+            daily_l = None
+            month_m3 = None
+            if year_m3 == 0.0:
+                year_m3 = None
         if (year_m3 is None or year_m3 == 0.0) and raw.get("year_m3") is not None:
             year_m3 = float(raw["year_m3"])
 
@@ -188,7 +213,7 @@ class DomoLinkEauCoordinator(DataUpdateCoordinator[WaterSnapshot]):
             leak=leak_status,
         )
 
-        if bool(opts.get(CONF_AUTO_IMPORT_STATS, DEFAULT_AUTO_IMPORT_STATS)) and history:
+        if bool(opts.get(CONF_AUTO_IMPORT_STATS, DEFAULT_AUTO_IMPORT_STATS)) and history and has_real_history:
             try:
                 await async_import_water_statistics(
                     self.hass,
@@ -196,6 +221,7 @@ class DomoLinkEauCoordinator(DataUpdateCoordinator[WaterSnapshot]):
                     name=f"Eau {self.commune_name}",
                     history=history,
                     current_index_m3=snap.index_m3,
+                    price_per_m3=snap.contract.price_per_m3,
                 )
             except Exception as err:
                 _LOGGER.debug("Recorder stats import notice: %s", err)

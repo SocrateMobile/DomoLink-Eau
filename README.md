@@ -28,8 +28,9 @@ Intégration unifiée pour Home Assistant dédiée au suivi de votre **consommat
 
 ## Tableau de Bord Énergie & Carte Lovelace
 
-- Le capteur **`sensor.*_water_index`** (`m³`, `TOTAL_INCREASING`) est directement compatible avec **Paramètres > Tableaux de bord > Énergie > Eau**.
-- Le bouton **Importer Historique** injecte vos relevés passés dans les statistiques long terme Home Assistant.
+- Le bouton **Importer Historique (Dashboard Énergie)** (ou la synchronisation automatique) injecte vos relevés passés dans **deux statistiques externes long terme** Home Assistant :
+  - **Volume (`m³`)** : `domolink_eau:<prestataire>_<commune>_<contrat>_water_index` (à sélectionner dans **Paramètres > Tableaux de bord > Énergie > Eau > Ajouter une source d'eau**, plutôt que `Consommation Eau du Mois` ou `Consommation Eau Journalière`).
+  - **Coût (`EUR`)** : `domolink_eau:<prestataire>_<commune>_<contrat>_water_cost` (à sélectionner dans **Utiliser une entité de suivi des coûts totaux** lorsque vous utilisez la statistique externe de volume, car Home Assistant grise le tarif statique sur les statistiques externes).
 - Carte Lovelace incluse :
 ```yaml
 type: custom:domolink-eau-card
