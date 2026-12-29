@@ -63,15 +63,18 @@ def parse_hubeau_quality_rows(rows: list[dict[str, Any]]) -> WaterQualityInfo:
 
     bact = str(latest.get("conformite_limites_bact_prelevement") or "").strip().upper()
     phys = str(latest.get("conformite_limites_pc_prelevement") or "").strip().upper()
-    if bact in ("C", "S"):
-        info.conform_bacterio = (bact == "C")
-    elif bact:
-        info.conform_bacterio = False
 
-    if phys in ("C", "S"):
-        info.conform_physico = (phys == "C")
-    elif phys:
-        info.conform_physico = False
+    def _map_conformity(code: str) -> bool | None:
+        """Map Hub'Eau conformity code: C -> True, N/D -> False, S/empty -> None."""
+        if code == "C":
+            return True
+        if code in ("N", "D"):
+            return False
+        # "S" (Sans objet / not tested in this sample) or empty -> not applicable
+        return None
+
+    info.conform_bacterio = _map_conformity(bact)
+    info.conform_physico = _map_conformity(phys)
 
     for row in rows:
         if not isinstance(row, dict):

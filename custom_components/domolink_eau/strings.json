@@ -60,7 +60,8 @@
       "invalid_postal_code": "Please enter a valid 5-digit French postal code.",
       "commune_not_found": "No municipality found for this postal code.",
       "invalid_auth": "Authentication failed: invalid portal credentials.",
-      "cannot_connect": "Unable to reach the water utility portal."
+      "cannot_connect": "Unable to reach the water utility portal.",
+      "no_meter": "No water meter or active contract was found on this account."
     },
     "abort": {
       "already_configured": "This meter or municipality is already configured in DomoLink Eau.",

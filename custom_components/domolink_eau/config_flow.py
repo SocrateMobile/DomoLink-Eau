@@ -9,7 +9,10 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers import selector
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import (
+    async_create_clientsession,
+    async_get_clientsession,
+)
 
 try:
     from homeassistant.config_entries import ConfigFlowResult
@@ -44,6 +47,7 @@ from .const import (
     PROVIDER_LOCAL,
     PROVIDER_OMEGA,
     PROVIDER_SAUR,
+    PROVIDER_SUEZ,
     PROVIDER_VEOLIA,
     SUPPORTED_PROVIDERS,
 )
@@ -234,7 +238,7 @@ class DomoLinkEauConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._draft[CONF_OMEGA_PORTAL] = normalize_omega_portal(
                     str(user_input.get(CONF_OMEGA_PORTAL) or self._draft.get(CONF_OMEGA_PORTAL) or OMEGA_DEFAULT_PORTAL)
                 )
-            session = async_get_clientsession(self.hass)
+            session = async_create_clientsession(self.hass)
             driver = create_water_driver(session, self._draft, hass=self.hass)
             try:
                 await driver.async_authenticate()
@@ -243,14 +247,21 @@ class DomoLinkEauConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "invalid_auth"
             except WaterDriverError:
                 errors["base"] = "cannot_connect"
+            finally:
+                if hasattr(session, "close") and not getattr(session, "closed", False):
+                    await session.close()
 
             if not errors:
-                if len(self._contracts) > 1:
+                if provider == PROVIDER_SUEZ and not self._contracts:
+                    errors["base"] = "no_meter"
+                elif len(self._contracts) > 1:
                     return await self.async_step_select_contract()
-                if len(self._contracts) == 1:
+                elif len(self._contracts) == 1:
                     self._draft[CONF_CONTRACT_ID] = self._contracts[0]["id"]
                     self._draft[CONF_METER_ID] = self._contracts[0].get("meter_id", "")
-                return await self._create_cloud_entry()
+                    return await self._create_cloud_entry()
+                else:
+                    return await self._create_cloud_entry()
 
         fields: dict[Any, Any] = {}
         if provider == PROVIDER_VEOLIA:
@@ -384,7 +395,7 @@ class DomoLinkEauConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             updated = dict(entry_data)
             updated[CONF_USERNAME] = str(user_input.get(CONF_USERNAME) or "").strip()
             updated[CONF_PASSWORD] = str(user_input.get(CONF_PASSWORD) or "")
-            session = async_get_clientsession(self.hass)
+            session = async_create_clientsession(self.hass)
             driver = create_water_driver(session, updated, hass=self.hass)
             try:
                 await driver.async_authenticate()
@@ -400,6 +411,9 @@ class DomoLinkEauConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         CONF_PASSWORD: updated[CONF_PASSWORD],
                     },
                 )
+            finally:
+                if hasattr(session, "close") and not getattr(session, "closed", False):
+                    await session.close()
 
         schema = vol.Schema(
             {

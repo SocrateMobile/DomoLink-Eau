@@ -60,7 +60,8 @@
       "invalid_postal_code": "Veuillez saisir un code postal français valide à 5 chiffres.",
       "commune_not_found": "Aucune commune trouvée pour ce code postal.",
       "invalid_auth": "Identifiants refusés par le portail du prestataire.",
-      "cannot_connect": "Impossible de joindre le portail du prestataire."
+      "cannot_connect": "Impossible de joindre le portail du prestataire.",
+      "no_meter": "Aucun compteur ou contrat actif n'a été trouvé sur ce compte."
     },
     "abort": {
       "already_configured": "Ce compteur ou cette commune est déjà configuré dans DomoLink Eau.",

@@ -34,3 +34,22 @@ def test_build_cumulative_m3_statistics() -> None:
     assert len(stats) == 2
     assert stats[0]["sum"] == 100.2
     assert stats[1]["sum"] == 100.5
+
+
+def test_build_cumulative_m3_statistics_continues_from_last_stat() -> None:
+    """When last_start/last_sum are provided, only newer days are emitted continuing monotonically from last_sum."""
+    from datetime import datetime, timezone
+
+    history = [
+        WaterDailyPoint(date="2026-12-01", liters=200.0, index_m3=None),
+        WaterDailyPoint(date="2026-12-02", liters=300.0, index_m3=None),
+        WaterDailyPoint(date="2026-12-03", liters=150.0, index_m3=None),
+        WaterDailyPoint(date="2026-12-04", liters=250.0, index_m3=None),
+    ]
+    last_start = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    rows = build_cumulative_m3_statistics(history, last_start=last_start, last_sum=100.5)
+    assert len(rows) == 2
+    assert rows[0]["start"] == datetime(2026, 12, 3, tzinfo=timezone.utc)
+    assert rows[0]["sum"] == 100.65
+    assert rows[1]["start"] == datetime(2026, 12, 4, tzinfo=timezone.utc)
+    assert rows[1]["sum"] == 100.9

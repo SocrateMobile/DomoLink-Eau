@@ -93,6 +93,7 @@ def _install_ha_stubs_if_missing() -> None:
     _mk_mod("homeassistant.helpers")
     aio_cli = _mk_mod("homeassistant.helpers.aiohttp_client")
     aio_cli.async_get_clientsession = lambda hass, verify_ssl=True: getattr(hass, "_session", None)
+    aio_cli.async_create_clientsession = lambda hass, verify_ssl=True, **kw: getattr(hass, "_session", None)
 
     dr = _mk_mod("homeassistant.helpers.device_registry")
     dr.DeviceInfo = dict

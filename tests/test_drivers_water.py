@@ -128,22 +128,54 @@ def test_veolia_driver() -> None:
 
 
 def test_suez_toutsurmoneau_driver() -> None:
-    """Verify Suez PDS auto-discovery and statJournaliere parsing."""
+    """Verify Suez CSRF login, positive auth check, PDS auto-discovery, and multi-month statJournaliere."""
+    seen_csrf: list[str] = []
+    seen_months: list[str] = []
 
     def handler(method: str, url: str, kwargs: dict) -> FakeHttpResponse:
-        if "je-me-connecte" in url:
-            return FakeHttpResponse(200, "ok", cookies={"PHPSESSID": "suez_sess"})
+        if "je-me-connecte" in url and method == "GET":
+            return FakeHttpResponse(
+                200,
+                '<form><input type="hidden" name="_csrf_token" value="csrf_suez_123"/></form>',
+                cookies={"PHPSESSID": "suez_init"},
+            )
+        if "je-me-connecte" in url and method == "POST":
+            data = kwargs.get("data") or {}
+            seen_csrf.append(str(data.get("_csrf_token") or ""))
+            return FakeHttpResponse(
+                200,
+                '<a href="/mon-compte-en-ligne/deconnexion">Déconnexion</a>',
+                cookies={"PHPSESSID": "suez_sess"},
+            )
         if "historique-de-consommation-tr" in url:
             return FakeHttpResponse(200, '<script>var id_PDS = "1234567890";</script>')
         if "statJournaliere" in url:
+            seen_months.append(url.split("statJournaliere/")[1])
             return FakeHttpResponse(200, [["2026-12-08", 0.285, 310.285]])
         return FakeHttpResponse(404, {})
 
     drv = SuezDriver(FakeClientSession(handler), "u@ex.fr", "pw")  # type: ignore[arg-type]
-    res = asyncio.run(drv.async_fetch_consumption())
+    res = asyncio.run(drv.async_fetch_consumption(days=90))
+    assert seen_csrf == ["csrf_suez_123"]
+    assert len(seen_months) >= 3  # fetched every month from start_dt up to today
     assert res["contract_id"] == "1234567890"
     assert res["index_m3"] == 310.285
     assert res["history"][0].liters == 285.0
+
+    # Verify a failed login (200 with no positive auth marker) raises WaterAuthError
+    from custom_components.domolink_eau.drivers.base import WaterAuthError
+    import pytest
+
+    def bad_handler(method: str, url: str, kwargs: dict) -> FakeHttpResponse:
+        if "je-me-connecte" in url and method == "GET":
+            return FakeHttpResponse(200, '<input name="_csrf_token" value="tok"/>')
+        if "je-me-connecte" in url and method == "POST":
+            return FakeHttpResponse(200, '<form><input type="password" name="_password"/></form>')
+        return FakeHttpResponse(404, {})
+
+    bad_drv = SuezDriver(FakeClientSession(bad_handler), "u@ex.fr", "wrong")  # type: ignore[arg-type]
+    with pytest.raises(WaterAuthError):
+        asyncio.run(bad_drv.async_authenticate())
 
 
 def test_saur_driver() -> None:

@@ -86,3 +86,29 @@ def test_async_fetch_water_quality_accepts_http_206_partial_content() -> None:
     assert q.hardness_f == 24.5
     assert q.hardness_label == "Moyennement dure"
     assert q.conform_bacterio is True
+
+
+def test_parse_hubeau_conformity_code_s_is_none_and_n_is_false() -> None:
+    """Hub'Eau code S (not applicable) must map to None, not False; only N/D map to False."""
+    rows_carcassonne = [
+        {
+            "date_prelevement": "2026-12-20T09:00:00Z",
+            "conformite_limites_bact_prelevement": "S",
+            "conformite_limites_pc_prelevement": "C",
+            "conclusion_conformite_prelevement": "Eau d'alimentation conforme aux exigences de qualité",
+        }
+    ]
+    info = parse_hubeau_quality_rows(rows_carcassonne)
+    assert info.conform_bacterio is None
+    assert info.conform_physico is True
+
+    rows_non_compliant = [
+        {
+            "date_prelevement": "2026-12-20T09:00:00Z",
+            "conformite_limites_bact_prelevement": "N",
+            "conformite_limites_pc_prelevement": "S",
+        }
+    ]
+    info2 = parse_hubeau_quality_rows(rows_non_compliant)
+    assert info2.conform_bacterio is False
+    assert info2.conform_physico is None

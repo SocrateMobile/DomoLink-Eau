@@ -9,7 +9,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from .const import (
     CARD_FILE_NAME,
@@ -237,11 +237,16 @@ async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> Non
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up DomoLink Eau from a ConfigEntry."""
     hass.data.setdefault(DOMAIN, {})
-    session = async_get_clientsession(hass)
+    session = async_create_clientsession(hass)
     driver = create_water_driver(session, entry.data, hass=hass)
 
     coordinator = DomoLinkEauCoordinator(hass, entry, driver, session)
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except Exception:
+        if hasattr(session, "close") and not getattr(session, "closed", False):
+            await session.close()
+        raise
 
     hass.data[DOMAIN][entry.entry_id] = coordinator
     await async_sync_sidebar_panel(hass, entry)
@@ -257,7 +262,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a DomoLink Eau ConfigEntry."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+        coordinator = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+        session = getattr(coordinator, "_session", None) or getattr(coordinator, "session", None)
+        if session is not None and hasattr(session, "close") and not getattr(session, "closed", False):
+            await session.close()
         if not _iter_coordinators(hass):
             domain_data = hass.data.get(DOMAIN, {})
             if domain_data.get("panel_registered"):
