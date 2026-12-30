@@ -214,15 +214,23 @@ def test_suez_toutsurmoneau_driver() -> None:
     with pytest.raises(WaterDriverError):
         asyncio.run(no_tok_drv.async_authenticate())
 
-    # Verify a failed login (200 with no positive auth marker) raises WaterAuthError
+    # Verify a failed login (200 with eZSESSID cookie still set on login page) raises WaterAuthError
     def bad_handler(method: str, url: str, kwargs: dict) -> FakeHttpResponse:
+        assert "cookies" not in kwargs  # session cookie jar handles cookies, never overridden
         if "je-me-connecte" in url and method == "GET":
             return FakeHttpResponse(
                 200,
                 r'{"csrfToken":"tok_abc"}',
+                cookies={"eZSESSID": "pre_login_cookie"},
             )
         if "je-me-connecte" in url and method == "POST":
-            return FakeHttpResponse(200, '<form><input type="password" name="tsme_user_login[_password]"/></form>')
+            resp = FakeHttpResponse(
+                200,
+                '<form><input type="password" name="tsme_user_login[_password]"/></form>',
+                cookies={"eZSESSID": "pre_login_cookie"},
+            )
+            resp.url = "https://www.toutsurmoneau.fr/mon-compte-en-ligne/je-me-connecte"
+            return resp
         return FakeHttpResponse(404, {})
 
     bad_drv = SuezDriver(FakeClientSession(bad_handler), "u@ex.fr", "wrong")  # type: ignore[arg-type]

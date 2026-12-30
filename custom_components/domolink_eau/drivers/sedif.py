@@ -35,7 +35,6 @@ class SedifDriver(BaseWaterDriver):
         self._fwuid: str | None = None
         self._app_markup: str | None = None
         self._csrf_token: str | None = None
-        self._cookies: dict[str, str] = {}
         self._auth_lock = asyncio.Lock()
 
     async def _fetch_login_context(self) -> None:
@@ -44,8 +43,6 @@ class SedifDriver(BaseWaterDriver):
             async with self._session.get(
                 LOGIN_URL, headers=headers, timeout=aiohttp.ClientTimeout(total=15)
             ) as resp:
-                for k, m in resp.cookies.items():
-                    self._cookies[k] = m.value
                 html = await resp.text()
         except Exception as err:
             raise WaterDriverError(f"SEDIF login page unreachable: {err}") from err
@@ -94,11 +91,8 @@ class SedifDriver(BaseWaterDriver):
                 url,
                 data=body_encoded,
                 headers=headers,
-                cookies=self._cookies or None,
                 timeout=aiohttp.ClientTimeout(total=20),
             ) as resp:
-                for k, m in resp.cookies.items():
-                    self._cookies[k] = m.value
                 raw = await resp.text()
         except Exception as err:
             raise WaterDriverError(f"SEDIF Aura call failed: {err}") from err
@@ -160,11 +154,8 @@ class SedifDriver(BaseWaterDriver):
             try:
                 async with self._session.get(
                     full_redir,
-                    cookies=self._cookies or None,
                     timeout=aiohttp.ClientTimeout(total=15),
                 ) as r2:
-                    for k, m in r2.cookies.items():
-                        self._cookies[k] = m.value
                     page_html = await r2.text()
             except Exception as err:
                 raise WaterDriverError(f"SEDIF redirect failed: {err}") from err

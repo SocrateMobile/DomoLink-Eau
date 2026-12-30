@@ -50,7 +50,6 @@ class SuezDriver(BaseWaterDriver):
         password: str = "",
     ) -> None:
         super().__init__(session, username=username, password=password)
-        self._cookies: dict[str, str] = {}
         self._authenticated = False
         self._auth_lock = asyncio.Lock()
 
@@ -63,13 +62,11 @@ class SuezDriver(BaseWaterDriver):
         async with self._auth_lock:
             self._authenticated = False
             try:
-                # 1. Fetch login page to obtain session cookies and CSRF token
+                # 1. Fetch login page to obtain session cookies (managed by session jar) and CSRF token
                 async with self._session.get(
                     login_url,
                     timeout=aiohttp.ClientTimeout(total=15),
                 ) as get_resp:
-                    for k, m in getattr(get_resp, "cookies", {}).items():
-                        self._cookies[k] = m.value
                     if get_resp.status >= 400:
                         raise WaterDriverError(f"Suez login page HTTP {get_resp.status}")
                     login_html = await get_resp.text()
@@ -84,15 +81,12 @@ class SuezDriver(BaseWaterDriver):
                     "tsme_user_login[_password]": self.password,
                 }
 
-                # 2. Submit credentials with CSRF token
+                # 2. Submit credentials with CSRF token (session cookie jar handles eZSESSID rotation)
                 async with self._session.post(
                     login_url,
                     data=payload,
-                    cookies=self._cookies or None,
                     timeout=aiohttp.ClientTimeout(total=15),
                 ) as resp:
-                    for k, m in getattr(resp, "cookies", {}).items():
-                        self._cookies[k] = m.value
                     if resp.status in (401, 403):
                         raise WaterAuthError("Tout Sur Mon Eau rejected credentials")
                     if resp.status >= 400:
@@ -108,22 +102,11 @@ class SuezDriver(BaseWaterDriver):
                     ):
                         raise WaterAuthError("Tout Sur Mon Eau rejected credentials")
 
-                    has_ezsessid = "eZSESSID" in self._cookies
-                    if not has_ezsessid:
-                        jar = getattr(self._session, "cookie_jar", None)
-                        resp_url = getattr(resp, "url", None)
-                        if jar is not None and resp_url is not None and hasattr(resp_url, "origin"):
-                            try:
-                                has_ezsessid = jar.filter_cookies(resp_url.origin()).get("eZSESSID") is not None
-                            except Exception:
-                                has_ezsessid = False
-
                     still_on_login = (
                         "je-me-connecte" in final_url
-                        and (
+                        or (
                             "tsme_user_login" in text_low
-                            or 'name="_password"' in text_low
-                            or 'type="password"' in text_low
+                            and 'type="password"' in text_low
                         )
                     )
                     positive_markers = (
@@ -140,8 +123,7 @@ class SuezDriver(BaseWaterDriver):
                         and "je-me-connecte" not in final_url
                     )
                     has_positive_sign = (
-                        has_ezsessid
-                        or redirected_to_account
+                        redirected_to_account
                         or any(marker in text_low for marker in positive_markers)
                     )
                     if still_on_login or not has_positive_sign:
@@ -179,7 +161,6 @@ class SuezDriver(BaseWaterDriver):
             async with self._session.get(
                 url,
                 params=params,
-                cookies=self._cookies or None,
                 timeout=aiohttp.ClientTimeout(total=15),
             ) as resp:
                 if resp.status in (401, 403) or self._is_login_redirect(resp):
@@ -225,7 +206,6 @@ class SuezDriver(BaseWaterDriver):
                 try:
                     async with self._session.get(
                         f"{SUEZ_BASE}/mon-compte-en-ligne/historique-de-consommation-tr",
-                        cookies=self._cookies or None,
                         timeout=aiohttp.ClientTimeout(total=15),
                     ) as resp:
                         if (resp.status in (401, 403) or self._is_login_redirect(resp)) and attempt == 0:
@@ -279,6 +259,7 @@ class SuezDriver(BaseWaterDriver):
         by_date: dict[str, WaterDailyPoint] = {}
         last_err: Exception | None = None
         any_month_ok = False
+        partial_failure = False
 
         for year, month in months:
             month_start = date(year, month, 1)
@@ -307,6 +288,7 @@ class SuezDriver(BaseWaterDriver):
                     raise
                 except WaterDriverError as legacy_err:
                     last_err = legacy_err
+                    partial_failure = True
                     continue
 
             any_month_ok = True
@@ -364,4 +346,5 @@ class SuezDriver(BaseWaterDriver):
             "last_reading_date": history[-1].date if history else None,
             "price_per_m3": None,
             "history": history,
+            "history_incomplete": partial_failure,
         }

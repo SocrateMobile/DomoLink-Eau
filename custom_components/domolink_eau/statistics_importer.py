@@ -68,14 +68,22 @@ def _coerce_utc_datetime(value: Any) -> datetime | None:
         return None
 
 
+RECENT_GAP_DAYS = 7
+
+
 def _iter_contiguous_points(
     history: list[WaterDailyPoint],
     last_start: datetime | None = None,
+    *,
+    now: datetime | None = None,
+    recent_gap_days: int = RECENT_GAP_DAYS,
 ) -> list[tuple[datetime, WaterDailyPoint]]:
-    """Return deduplicated daily points in chronological order, stopping at the first missing day.
+    """Return deduplicated daily points in chronological order.
 
-    When ``last_start`` is provided, starts from ``last_start + 1 day`` and stops at the
-    first missing day so late-arriving readings can still be imported on a later refresh.
+    Stops at a missing day only while that gap is recent (within ``recent_gap_days``,
+    default 7 days) so late-arriving readings can still be imported on a later refresh.
+    Older gaps (permanent missing days or weekly/monthly meter schedules such as Saur)
+    are skipped over so imports never stall indefinitely.
     """
     by_date: dict[str, WaterDailyPoint] = {}
     for pt in history:
@@ -93,6 +101,10 @@ def _iter_contiguous_points(
     if not parsed:
         return []
 
+    ref_now = now or datetime.now(timezone.utc)
+    today_utc = datetime(ref_now.year, ref_now.month, ref_now.day, tzinfo=timezone.utc)
+    recent_cutoff = today_utc - timedelta(days=recent_gap_days)
+
     selected: list[tuple[datetime, WaterDailyPoint]] = []
     expected_dt: datetime | None = (
         last_start + timedelta(days=1) if last_start is not None else None
@@ -102,8 +114,9 @@ def _iter_contiguous_points(
         if last_start is not None and dt <= last_start:
             continue
         if expected_dt is not None and dt > expected_dt:
-            # Stop at the first missing day so late readings can be added later
-            break
+            # Wait only for recent missing days; skip over older permanent gaps / weekly schedules
+            if expected_dt >= recent_cutoff:
+                break
         selected.append((dt, pt))
         expected_dt = dt + timedelta(days=1)
 
@@ -115,19 +128,21 @@ def build_cumulative_m3_statistics(
     current_index_m3: float | None = None,
     last_start: datetime | None = None,
     last_sum: float | None = None,
+    *,
+    now: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """Build hourly-aligned cumulative m³ statistics points for HA Recorder.
 
     When ``last_start`` and ``last_sum`` are provided (from ``get_last_statistics``),
-    only contiguous days strictly newer than ``last_start`` are emitted (stopping at
-    the first missing day) and the running sum continues monotonically from ``last_sum``
-    so a moving fetch window or late-arriving reading never corrupts existing history.
+    only days strictly newer than ``last_start`` are emitted (pausing at recent gaps
+    up to 7 days old while continuing past older gaps) and the running sum continues
+    monotonically from ``last_sum``.
     """
     if not history:
         return []
 
     if last_start is not None and last_sum is not None:
-        contiguous = _iter_contiguous_points(history, last_start=last_start)
+        contiguous = _iter_contiguous_points(history, last_start=last_start, now=now)
         running_sum = float(last_sum)
         points: list[dict[str, Any]] = []
         for dt, p in contiguous:
@@ -140,8 +155,8 @@ def build_cumulative_m3_statistics(
             )
         return points
 
-    # First import (no prior stored statistics): stop at any missing day so late readings aren't skipped
-    contiguous = _iter_contiguous_points(history, last_start=None)
+    # First import (no prior stored statistics): pause only on recent gaps (<= 7 days)
+    contiguous = _iter_contiguous_points(history, last_start=None, now=now)
     if not contiguous:
         return []
 

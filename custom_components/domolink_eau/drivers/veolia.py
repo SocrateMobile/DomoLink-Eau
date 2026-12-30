@@ -390,6 +390,7 @@ class VeoliaDriver(BaseWaterDriver):
         last_reading_date = str(fact_dict.get("date_index_releve") or "")[:10] or None
 
         history_by_date: dict[str, WaterDailyPoint] = {}
+        partial_failure = False
         if numero_pds and date_debut:
             today = datetime.now(timezone.utc).date()
             start_dt = today - timedelta(days=max(1, days))
@@ -415,6 +416,7 @@ class VeoliaDriver(BaseWaterDriver):
                     )
                 except WaterDriverError as err:
                     _LOGGER.debug("Veolia daily fetch %s-%02d skipped: %s", yr, mo, err)
+                    partial_failure = True
                     continue
 
                 if not isinstance(rows, list):
@@ -483,4 +485,5 @@ class VeoliaDriver(BaseWaterDriver):
             "last_reading_date": last_reading_date,
             "price_per_m3": None,
             "history": history,
+            "history_incomplete": partial_failure,
         }

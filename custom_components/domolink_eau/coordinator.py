@@ -213,7 +213,13 @@ class DomoLinkEauCoordinator(DataUpdateCoordinator[WaterSnapshot]):
             leak=leak_status,
         )
 
-        if bool(opts.get(CONF_AUTO_IMPORT_STATS, DEFAULT_AUTO_IMPORT_STATS)) and history and has_real_history:
+        history_incomplete = bool(raw.get("history_incomplete", False))
+        if (
+            bool(opts.get(CONF_AUTO_IMPORT_STATS, DEFAULT_AUTO_IMPORT_STATS))
+            and history
+            and has_real_history
+            and not history_incomplete
+        ):
             try:
                 await async_import_water_statistics(
                     self.hass,
@@ -225,5 +231,10 @@ class DomoLinkEauCoordinator(DataUpdateCoordinator[WaterSnapshot]):
                 )
             except Exception as err:
                 _LOGGER.debug("Recorder stats import notice: %s", err)
+        elif history_incomplete:
+            _LOGGER.debug(
+                "Skipping Recorder statistics import for %s due to partial month fetch failure",
+                self.commune_name,
+            )
 
         return snap

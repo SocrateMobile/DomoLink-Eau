@@ -56,25 +56,47 @@ def test_build_cumulative_m3_statistics_continues_from_last_stat() -> None:
 
 
 def test_build_cumulative_m3_statistics_stops_at_first_missing_day() -> None:
-    """When a day is missing (late reading), stop importing at the gap so it can be added later."""
+    """Recent missing days (<=7 days old) pause import; older gaps / weekly readings continue."""
     from datetime import datetime, timezone
 
-    # 2026-12-03 is missing; 2026-12-04 arrived early
+    # Reference date = 2026-12-05 -> 2026-12-03 is only 2 days old (recent gap)
+    ref_now = datetime(2026, 12, 5, tzinfo=timezone.utc)
     history = [
         WaterDailyPoint(date="2026-12-01", liters=200.0),
         WaterDailyPoint(date="2026-12-02", liters=300.0),
         WaterDailyPoint(date="2026-12-04", liters=250.0),
     ]
     last_start = datetime(2026, 12, 2, tzinfo=timezone.utc)
-    rows = build_cumulative_m3_statistics(history, last_start=last_start, last_sum=100.5)
+    rows = build_cumulative_m3_statistics(
+        history, last_start=last_start, last_sum=100.5, now=ref_now
+    )
     assert rows == []
 
-    # First import also stops at the first missing day
-    first_rows = build_cumulative_m3_statistics(history, current_index_m3=100.5)
+    # First import also pauses at a recent gap
+    first_rows = build_cumulative_m3_statistics(history, current_index_m3=100.5, now=ref_now)
     assert [r["start"] for r in first_rows] == [
         datetime(2026, 12, 1, tzinfo=timezone.utc),
         datetime(2026, 12, 2, tzinfo=timezone.utc),
     ]
+
+    # Once the gap is older than 7 days (ref_now = 2026-12-20), import continues past it
+    later_now = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    resumed = build_cumulative_m3_statistics(
+        history, last_start=last_start, last_sum=100.5, now=later_now
+    )
+    assert len(resumed) == 1
+    assert resumed[0]["start"] == datetime(2026, 12, 4, tzinfo=timezone.utc)
+    assert resumed[0]["sum"] == 100.75
+
+    # Weekly readings (e.g., Saur) older than 7 days are all imported, not blocked on the first point
+    weekly = [
+        WaterDailyPoint(date="2026-11-01", liters=1400.0),
+        WaterDailyPoint(date="2026-11-08", liters=1500.0),
+        WaterDailyPoint(date="2026-11-15", liters=1600.0),
+    ]
+    weekly_rows = build_cumulative_m3_statistics(weekly, current_index_m3=200.0, now=later_now)
+    assert len(weekly_rows) == 3
+    assert weekly_rows[-1]["sum"] == 200.0
 
 
 def test_async_import_skips_when_last_stat_read_fails() -> None:
