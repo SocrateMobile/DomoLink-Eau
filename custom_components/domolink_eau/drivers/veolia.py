@@ -299,11 +299,23 @@ class VeoliaDriver(BaseWaterDriver):
                 timeout=aiohttp.ClientTimeout(total=15),
             ) as resp:
                 if resp.status in (401, 403) and retry_auth:
+                    # Force a full fresh Cognito USER_PASSWORD_AUTH login (drop stale refresh_token too)
                     self._token = None
+                    self._refresh_token = None
+                    self._session_warmed = False
                     await self.async_authenticate()
+                    # Re-warm Sirius backend session on espace-client before retrying data endpoints
+                    if not path.lstrip("/").startswith("espace-client"):
+                        try:
+                            await self._get("espace-client", params={"type-front": VEOLIA_TYPE_FRONT}, retry_auth=False)
+                            self._session_warmed = True
+                        except Exception:
+                            pass
                     return await self._get(path, params=params, retry_auth=False)
                 if resp.status in (401, 403):
-                    raise WaterAuthError(f"Veolia unauthorized on {path}")
+                    # Cognito USER_PASSWORD_AUTH just succeeded, so a 401/403 on a data endpoint
+                    # (e.g. nightly Sirius maintenance around 02:40) is transient — never trigger HA reauth!
+                    raise WaterDriverError(f"Veolia Sirius transient {resp.status} on {path}")
                 if resp.status >= 400:
                     raise WaterDriverError(f"Veolia HTTP {resp.status} on {path}")
                 return await resp.json(content_type=None)
@@ -362,7 +374,7 @@ class VeoliaDriver(BaseWaterDriver):
 
         try:
             facturation = await self._get(f"abonnements/{cid}/facturation")
-        except WaterAuthError:
+        except (WaterAuthError, WaterDriverError):
             # Refresh contract list from espace-client once in case contract_id changed or session wasn't bound
             contracts = await self.async_list_contracts()
             if contracts and contracts[0]["id"] != cid:

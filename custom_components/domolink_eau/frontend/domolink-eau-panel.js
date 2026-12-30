@@ -21,10 +21,12 @@ function _escapeHtml(val) {
     .replace(/'/g, "&#39;");
 }
 
-function _renderBarChartSvg(points, accent) {
+function _renderBarChartSvg(points, accent, isLight = false) {
+  const axisColor = isLight ? "rgba(15, 23, 42, 0.14)" : "rgba(255,255,255,0.12)";
+  const textColor = isLight ? "#64748b" : "#8b949e";
   const list = Array.isArray(points) ? points.slice(-30) : [];
   if (!list.length) {
-    return '<div style="color:#8b949e;font-size:13px;padding:18px 0;">Aucun historique journalier disponible pour ce compteur.</div>';
+    return `<div style="color:${textColor};font-size:13px;padding:18px 0;">Aucun historique journalier disponible pour ce compteur.</div>`;
   }
   const w = 720;
   const h = 190;
@@ -54,12 +56,12 @@ function _renderBarChartSvg(points, accent) {
   const lastLbl = _escapeHtml(list[list.length - 1].date);
 
   return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block;" role="img" aria-label="Historique consommation eau">
-    <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + innerH}" stroke="rgba(255,255,255,0.12)" />
-    <line x1="${padL}" y1="${padT + innerH}" x2="${w - 12}" y2="${padT + innerH}" stroke="rgba(255,255,255,0.12)" />
-    <text x="${padL - 6}" y="${padT + 10}" fill="#8b949e" font-size="10" text-anchor="end">${maxL.toFixed(0)} L</text>
-    <text x="${padL - 6}" y="${padT + innerH}" fill="#8b949e" font-size="10" text-anchor="end">0</text>
-    <text x="${padL}" y="${h - 6}" fill="#8b949e" font-size="10">${firstLbl}</text>
-    <text x="${w - 12}" y="${h - 6}" fill="#8b949e" font-size="10" text-anchor="end">${lastLbl}</text>
+    <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + innerH}" stroke="${axisColor}" />
+    <line x1="${padL}" y1="${padT + innerH}" x2="${w - 12}" y2="${padT + innerH}" stroke="${axisColor}" />
+    <text x="${padL - 6}" y="${padT + 10}" fill="${textColor}" font-size="10" text-anchor="end">${maxL.toFixed(0)} L</text>
+    <text x="${padL - 6}" y="${padT + innerH}" fill="${textColor}" font-size="10" text-anchor="end">0</text>
+    <text x="${padL}" y="${h - 6}" fill="${textColor}" font-size="10">${firstLbl}</text>
+    <text x="${w - 12}" y="${h - 6}" fill="${textColor}" font-size="10" text-anchor="end">${lastLbl}</text>
     ${bars}
   </svg>`;
 }
@@ -74,6 +76,30 @@ class DomoLinkEauPanel extends HTMLElement {
     this._busy = false;
     this._toast = "";
     this._lastFetch = 0;
+    try {
+      this._themePref = localStorage.getItem("domolink_eau_theme") || "auto";
+    } catch (_e) {
+      this._themePref = "auto";
+    }
+  }
+
+  _isLightTheme() {
+    if (this._themePref === "light") return true;
+    if (this._themePref === "dark") return false;
+    if (this._hass && this._hass.themes && typeof this._hass.themes.darkMode === "boolean") {
+      return !this._hass.themes.darkMode;
+    }
+    return false;
+  }
+
+  _cycleTheme() {
+    const order = ["auto", "light", "dark"];
+    const next = order[(order.indexOf(this._themePref) + 1) % order.length];
+    this._themePref = next;
+    try {
+      localStorage.setItem("domolink_eau_theme", next);
+    } catch (_e) {}
+    this._render();
   }
 
   connectedCallback() {
@@ -83,8 +109,14 @@ class DomoLinkEauPanel extends HTMLElement {
 
   set hass(hass) {
     const first = !this._hass;
+    const prevDark = this._hass && this._hass.themes ? this._hass.themes.darkMode : undefined;
+    const nextDark = hass && hass.themes ? hass.themes.darkMode : undefined;
     this._hass = hass;
-    if (first) this._fetchSnapshot(true);
+    if (first) {
+      this._fetchSnapshot(true);
+    } else if (this._themePref === "auto" && prevDark !== nextDark) {
+      this._render();
+    }
   }
 
   async _fetchSnapshot(force = false) {
@@ -141,58 +173,65 @@ class DomoLinkEauPanel extends HTMLElement {
     const m = this._currentMeter();
     const prov = (m && m.contract && m.contract.provider) || "sedif_franciliane";
     const theme = PROVIDER_THEMES[prov] || PROVIDER_THEMES.sedif_franciliane;
+    const isLight = this._isLightTheme();
+    const themeBtnLabel =
+      this._themePref === "light" ? "☀️ Clair" : this._themePref === "dark" ? "🌙 Sombre" : "🌓 Auto";
 
     const styles = `
       <style>
         :host {
           display: block; min-height: 100vh;
-          background: radial-gradient(circle at 12% 0%, ${theme.glow}, transparent 45%), #0d1117;
-          color: #e6edf3; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          background: ${isLight ? `radial-gradient(circle at 12% 0%, ${theme.glow}, transparent 45%), #f1f5f9` : `radial-gradient(circle at 12% 0%, ${theme.glow}, transparent 45%), #0d1117`};
+          color: ${isLight ? "#0f172a" : "#e6edf3"}; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           --accent: ${theme.accent};
         }
         .wrap { max-width: 1200px; margin: 0 auto; padding: 24px 20px 56px; }
         .topbar {
           display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
           gap: 16px; padding: 18px 22px; border-radius: 16px;
-          background: rgba(22, 27, 34, 0.78); backdrop-filter: blur(14px);
-          border: 1px solid rgba(255, 255, 255, 0.08);
+          background: ${isLight ? "rgba(255, 255, 255, 0.92)" : "rgba(22, 27, 34, 0.78)"}; backdrop-filter: blur(14px);
+          border: 1px solid ${isLight ? "rgba(15, 23, 42, 0.08)" : "rgba(255, 255, 255, 0.08)"};
+          ${isLight ? "box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);" : ""}
         }
         .badge {
           padding: 5px 11px; border-radius: 999px; font-size: 11px; font-weight: 700;
           letter-spacing: 0.06em; background: var(--accent); color: #fff;
         }
-        h1 { margin: 0; font-size: 20px; color: #f0f6fc; }
-        .sub { font-size: 12px; color: #8b949e; margin-top: 3px; }
+        h1 { margin: 0; font-size: 20px; color: ${isLight ? "#0f172a" : "#f0f6fc"}; }
+        .sub { font-size: 12px; color: ${isLight ? "#475569" : "#8b949e"}; margin-top: 3px; }
         .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
         select, button {
-          background: rgba(255, 255, 255, 0.06); color: #f0f6fc;
-          border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px;
+          background: ${isLight ? "#ffffff" : "rgba(255, 255, 255, 0.06)"}; color: ${isLight ? "#0f172a" : "#f0f6fc"};
+          border: 1px solid ${isLight ? "rgba(15, 23, 42, 0.14)" : "rgba(255, 255, 255, 0.14)"}; border-radius: 10px;
           padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
         }
         button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
         button:disabled { opacity: 0.5; cursor: wait; }
         .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-top: 18px; }
         .card {
-          background: rgba(22, 27, 34, 0.75); backdrop-filter: blur(12px);
-          border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 16px; padding: 18px 20px;
+          background: ${isLight ? "rgba(255, 255, 255, 0.94)" : "rgba(22, 27, 34, 0.75)"}; backdrop-filter: blur(12px);
+          border: 1px solid ${isLight ? "rgba(15, 23, 42, 0.08)" : "rgba(255, 255, 255, 0.08)"}; border-radius: 16px; padding: 18px 20px;
+          ${isLight ? "box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);" : ""}
         }
-        .kpi-lbl { font-size: 11px; color: #8b949e; text-transform: uppercase; letter-spacing: 0.05em; }
-        .kpi-val { font-size: 26px; font-weight: 700; margin-top: 6px; color: #f0f6fc; }
+        .kpi-lbl { font-size: 11px; color: ${isLight ? "#64748b" : "#8b949e"}; text-transform: uppercase; letter-spacing: 0.05em; }
+        .kpi-val { font-size: 26px; font-weight: 700; margin-top: 6px; color: ${isLight ? "#0f172a" : "#f0f6fc"}; }
         .alert-banner {
           margin-top: 16px; padding: 14px 18px; border-radius: 12px;
-          background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(239, 68, 68, 0.45);
-          color: #fecaca; font-size: 13px;
+          background: ${isLight ? "rgba(239, 68, 68, 0.10)" : "rgba(239, 68, 68, 0.16)"}; border: 1px solid rgba(239, 68, 68, 0.45);
+          color: ${isLight ? "#991b1b" : "#fecaca"}; font-size: 13px;
         }
         .info-banner {
           margin-top: 16px; padding: 12px 16px; border-radius: 12px;
-          background: rgba(14, 165, 233, 0.10); border: 1px solid rgba(14, 165, 233, 0.25);
-          color: #bae6fd; font-size: 12px;
+          background: ${isLight ? "rgba(14, 165, 233, 0.09)" : "rgba(14, 165, 233, 0.10)"}; border: 1px solid rgba(14, 165, 233, 0.28);
+          color: ${isLight ? "#0369a1" : "#bae6fd"}; font-size: 12px;
         }
         .q-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-top: 12px; }
-        .q-item { background: rgba(13, 17, 23, 0.65); padding: 12px; border-radius: 12px; }
+        .q-item { background: ${isLight ? "#f8fafc" : "rgba(13, 17, 23, 0.65)"}; border: 1px solid ${isLight ? "rgba(15, 23, 42, 0.06)" : "transparent"}; padding: 12px; border-radius: 12px; }
         .toast {
-          position: fixed; bottom: 24px; right: 24px; background: #161b22;
+          position: fixed; bottom: 24px; right: 24px; background: ${isLight ? "#ffffff" : "#161b22"};
+          color: ${isLight ? "#0f172a" : "#f0f6fc"};
           border: 1px solid var(--accent); padding: 12px 18px; border-radius: 12px;
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
         }
       </style>
     `;
@@ -225,6 +264,7 @@ class DomoLinkEauPanel extends HTMLElement {
           </div>
           <div class="actions">
             ${selectorHtml}
+            <button id="btn-theme" title="Changer le thème du panneau (Auto / Clair / Sombre)">${themeBtnLabel}</button>
             <button id="btn-import" ?disabled="${this._busy}">📊 Importer Dashboard Énergie</button>
             <button class="primary" id="btn-refresh" ?disabled="${this._busy}">↻ Actualiser</button>
           </div>
@@ -269,7 +309,7 @@ class DomoLinkEauPanel extends HTMLElement {
             <strong>Consommation Journalière (30 derniers jours)</strong>
             <span class="sub">Barres bleues : télérelève réelle • Grises : estimé</span>
           </div>
-          ${_renderBarChartSvg(m.daily_history, theme.accent)}
+          ${_renderBarChartSvg(m.daily_history, theme.accent, isLight)}
         </div>
 
         <div class="card" style="margin-top:18px;">
@@ -277,7 +317,7 @@ class DomoLinkEauPanel extends HTMLElement {
             <strong>💧 Qualité Sanitaire Officielle ARS (Hub'Eau)</strong>
             <span class="sub">Prélèvement du ${_escapeHtml(q.sample_date || "—")}</span>
           </div>
-          <div class="sub" style="margin-top:6px;color:#cbd5e1;">${_escapeHtml(q.conclusion || "Données ARS en attente de synchronisation.")}</div>
+          <div class="sub" style="margin-top:6px;color:${isLight ? "#334155" : "#cbd5e1"};">${_escapeHtml(q.conclusion || "Données ARS en attente de synchronisation.")}</div>
           <div class="q-grid">
             <div class="q-item"><div class="kpi-lbl">Dureté (Calcaire)</div><div style="font-size:18px;font-weight:700;margin-top:4px;">${q.hardness_f !== null && q.hardness_f !== undefined ? `${_escapeHtml(q.hardness_f)} °f` : "—"}</div><div class="sub">${_escapeHtml(q.hardness_label || "")}</div></div>
             <div class="q-item"><div class="kpi-lbl">pH</div><div style="font-size:18px;font-weight:700;margin-top:4px;">${q.ph !== null && q.ph !== undefined ? _escapeHtml(q.ph) : "—"}</div></div>
@@ -297,6 +337,10 @@ class DomoLinkEauPanel extends HTMLElement {
         this._selectedEntryId = e.target.value;
         this._render();
       };
+    }
+    const btnTheme = sr.getElementById("btn-theme");
+    if (btnTheme) {
+      btnTheme.onclick = () => this._cycleTheme();
     }
     const btnRef = sr.getElementById("btn-refresh");
     if (btnRef) {
