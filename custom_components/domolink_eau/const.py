@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "domolink_eau"
 NAME = "DomoLink Eau"
-VERSION = "1.0.19"
+VERSION = "1.0.20"
 
 PLATFORMS: list[str] = [
     "sensor",
@@ -18,6 +18,7 @@ PROVIDER_VEOLIA = "veolia"
 PROVIDER_SUEZ = "suez"
 PROVIDER_SAUR = "saur"
 PROVIDER_OMEGA = "omega"
+PROVIDER_STGS = "stgs"
 PROVIDER_LOCAL = "local_only"
 
 SUPPORTED_PROVIDERS: dict[str, str] = {
@@ -26,6 +27,7 @@ SUPPORTED_PROVIDERS: dict[str, str] = {
     PROVIDER_SUEZ: "Suez — Tout Sur Mon Eau",
     PROVIDER_SAUR: "Saur & régies déléguées (saurclient.fr, saur-atlantic-eau.fr…)",
     PROVIDER_OMEGA: "Eaureca / Portail Oméga (Carcassonne Agglo & régies JVS)",
+    PROVIDER_STGS: "STGS — Nouvel espace abonné (stgs.fr)",
     PROVIDER_LOCAL: "Qualité ARS seule / Compteur local HA",
 }
 
@@ -35,6 +37,7 @@ PROVIDER_ACCENTS: dict[str, str] = {
     PROVIDER_SUEZ: "#10b981",
     PROVIDER_SAUR: "#3b82f6",
     PROVIDER_OMEGA: "#0284c7",
+    PROVIDER_STGS: "#0284c7",
     PROVIDER_LOCAL: "#06b6d4",
 }
 

@@ -13,6 +13,7 @@ from .const import (
     PROVIDER_OMEGA,
     PROVIDER_SAUR,
     PROVIDER_SEDIF,
+    PROVIDER_STGS,
     PROVIDER_SUEZ,
     PROVIDER_VEOLIA,
 )
@@ -67,7 +68,9 @@ def map_distributor_to_provider(
         return PROVIDER_VEOLIA, "high"
     if any(k in blob for k in ("SUEZ", "LYONNAISE DES EAUX", "TOUT SUR MON EAU", "EAU DE MARSEILLE")):
         return PROVIDER_SUEZ, "high"
-    if any(k in blob for k in ("SAUR", "STGS", "CISN")):
+    if any(k in blob for k in ("STGS", "STURNO")):
+        return PROVIDER_STGS, "high"
+    if any(k in blob for k in ("SAUR", "CISN")):
         return PROVIDER_SAUR, "high"
     if any(k in blob for k in ("EAURECA", "CARCASSONNE AGGLO", "CARCASSONNE")):
         return PROVIDER_OMEGA, "high"

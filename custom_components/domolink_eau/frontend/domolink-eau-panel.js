@@ -8,6 +8,7 @@ const PROVIDER_THEMES = {
   suez: { badge: "SUEZ • TSME", accent: "#10b981", glow: "rgba(16, 185, 129, 0.22)" },
   saur: { badge: "SAUR", accent: "#3b82f6", glow: "rgba(59, 130, 246, 0.22)" },
   omega: { badge: "EAURECA / OMÉGA", accent: "#a855f7", glow: "rgba(168, 85, 247, 0.22)" },
+  stgs: { badge: "STGS", accent: "#0ea5e9", glow: "rgba(14, 165, 233, 0.22)" },
   local_only: { badge: "QUALITÉ ARS / LOCAL", accent: "#06b6d4", glow: "rgba(6, 182, 212, 0.22)" },
 };
 

@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-ProviderType = Literal["sedif_franciliane", "veolia", "suez", "saur", "omega", "local_only"]
+ProviderType = Literal["sedif_franciliane", "veolia", "suez", "saur", "omega", "stgs", "local_only"]
 
 
 def utc_now_iso() -> str:

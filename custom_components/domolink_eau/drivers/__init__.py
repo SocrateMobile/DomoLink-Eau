@@ -18,6 +18,7 @@ from ..const import (
     PROVIDER_OMEGA,
     PROVIDER_SAUR,
     PROVIDER_SEDIF,
+    PROVIDER_STGS,
     PROVIDER_SUEZ,
     PROVIDER_VEOLIA,
 )
@@ -26,6 +27,7 @@ from .local_only import LocalOnlyDriver
 from .omega import OmegaDriver
 from .saur import SaurDriver
 from .sedif import SedifDriver
+from .stgs import StgsDriver
 from .suez import SuezDriver
 from .veolia import VeoliaDriver
 
@@ -35,6 +37,7 @@ __all__ = [
     "OmegaDriver",
     "SaurDriver",
     "SedifDriver",
+    "StgsDriver",
     "SuezDriver",
     "VeoliaDriver",
     "WaterAuthError",
@@ -78,6 +81,8 @@ def create_water_driver(
             password=password,
             portal_url=str(config.get(CONF_OMEGA_PORTAL) or ""),
         )
+    if provider == PROVIDER_STGS:
+        return StgsDriver(session=session, username=username, password=password)
     if provider == PROVIDER_LOCAL:
         return LocalOnlyDriver(
             session=session,
