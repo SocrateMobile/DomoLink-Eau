@@ -155,3 +155,28 @@ def test_async_import_skips_when_last_stat_read_fails() -> None:
                 sys.modules.pop(k, None)
             else:
                 sys.modules[k] = v
+
+
+def test_manual_import_history_skips_when_history_incomplete() -> None:
+    """Coordinator.async_import_history must skip importing when snapshot.history_incomplete is True."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from custom_components.domolink_eau.coordinator import DomoLinkEauCoordinator
+    from custom_components.domolink_eau.models import WaterContractInfo, WaterSnapshot
+
+    coord = object.__new__(DomoLinkEauCoordinator)
+    coord.entry = SimpleNamespace(entry_id="test_id", data={"commune_name": "Test"}, options={})
+    coord.hass = SimpleNamespace()
+    coord.data = WaterSnapshot(
+        contract=WaterContractInfo(
+            provider="veolia",
+            provider_label="Veolia",
+            commune_name="Test",
+            commune_code_insee="00000",
+            postal_code="00000",
+        ),
+        daily_history=[WaterDailyPoint(date="2026-12-01", liters=200.0)],
+        history_incomplete=True,
+    )
+    assert asyncio.run(coord.async_import_history()) == 0

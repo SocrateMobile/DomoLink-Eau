@@ -127,6 +127,72 @@ def test_veolia_driver() -> None:
     assert res["history"][-1].liters == 195.0
 
 
+def test_veolia_two_contracts_never_switches_on_error() -> None:
+    """Verify Veolia retries the configured contract on error and never switches to contracts[0]."""
+    from custom_components.domolink_eau.drivers.base import WaterDriverError
+    import pytest
+
+    facturation_calls: list[str] = []
+    fail_once = True
+
+    def handler(method: str, url: str, kwargs: dict) -> FakeHttpResponse:
+        nonlocal fail_once
+        if "cognito-idp.eu-west-3.amazonaws.com" in url:
+            return FakeHttpResponse(
+                200,
+                {"AuthenticationResult": {"AccessToken": "veo_jwt", "RefreshToken": "veo_ref", "ExpiresIn": 3600}},
+            )
+        if "/espace-client" in url:
+            return FakeHttpResponse(
+                200,
+                {
+                    "contacts": [
+                        {
+                            "tiers": [
+                                {
+                                    "abonnements": [
+                                        {"id_abonnement": "ABO_1", "numero_compteur": "MTR_1", "adresse_de_branchement": "A"},
+                                        {"id_abonnement": "ABO_2", "numero_compteur": "MTR_2", "adresse_de_branchement": "B"},
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                },
+            )
+        if "/abonnements/" in url and "/facturation" in url:
+            facturation_calls.append(url)
+            if fail_once:
+                fail_once = False
+                return FakeHttpResponse(500, {"error": "temporary"})
+            assert "/abonnements/ABO_2/facturation" in url
+            return FakeHttpResponse(
+                200,
+                {
+                    "numero_pds": "PDS_2",
+                    "date_debut_abonnement": "2024-01-01",
+                    "dernier_index_releve": 222.0,
+                    "date_index_releve": "2026-12-08",
+                },
+            )
+        if "/consommations/ABO_2/journalieres" in url:
+            return FakeHttpResponse(
+                200,
+                [{"dateReleve": "2026-12-08", "volumeLitre": 120, "index": 222.12}],
+            )
+        return FakeHttpResponse(404, {})
+
+    drv = VeoliaDriver(FakeClientSession(handler), "u@ex.fr", "pw")  # type: ignore[arg-type]
+    res = asyncio.run(drv.async_fetch_consumption(contract_id="ABO_2", days=7))
+    assert res["contract_id"] == "ABO_2"
+    assert res["index_m3"] == 222.12
+    assert all("/abonnements/ABO_2/" in u for u in facturation_calls)
+
+    # Configured contract absent from list must raise WaterDriverError, not pick ABO_1
+    with pytest.raises(WaterDriverError):
+        asyncio.run(drv.async_fetch_consumption(contract_id="ABO_MISSING", days=7))
+
+
 def test_suez_toutsurmoneau_driver() -> None:
     """Verify Suez escaped-JSON CSRF login, tsme_user_login fields, telemetry API, and expired-session re-auth."""
     from custom_components.domolink_eau.drivers.base import WaterAuthError, WaterDriverError

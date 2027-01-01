@@ -77,6 +77,7 @@ class WaterSnapshot:
     year_m3: float | None = None
     estimated_month_cost_eur: float | None = None
     daily_history: list[WaterDailyPoint] = field(default_factory=list)
+    history_incomplete: bool = False
     quality: WaterQualityInfo = field(default_factory=WaterQualityInfo)
     leak: LeakAlertStatus = field(default_factory=LeakAlertStatus)
     last_sync_utc: str = field(default_factory=utc_now_iso)

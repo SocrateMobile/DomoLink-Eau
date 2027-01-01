@@ -358,26 +358,41 @@ class VeoliaDriver(BaseWaterDriver):
         self, contract_id: str | None = None, days: int = 90
     ) -> dict[str, Any]:
         """Fetch Veolia daily consumption history via Sirius backend."""
-        cid = str(contract_id or "").strip()
+        configured_cid = str(contract_id or "").strip()
+        cid = configured_cid
         meter_id: str | None = None
         contracts: list[dict[str, str]] = []
         # Sirius backend requires GET espace-client on a fresh token before abonnements/{cid}/facturation
         if not cid or not self._session_warmed:
             contracts = await self.async_list_contracts()
-            if contracts:
-                matched = next((c for c in contracts if c["id"] == cid), None) if cid else None
-                chosen = matched or contracts[0]
-                cid = chosen["id"]
-                meter_id = chosen.get("meter_id") or None
+            if configured_cid:
+                matched = next((c for c in contracts if c["id"] == configured_cid), None)
+                if matched is None:
+                    raise WaterDriverError(
+                        f"Configured Veolia contract {configured_cid} not found on account"
+                    )
+                cid = matched["id"]
+                meter_id = matched.get("meter_id") or None
+            elif contracts:
+                cid = contracts[0]["id"]
+                meter_id = contracts[0].get("meter_id") or None
         if not cid:
             raise WaterDriverError("No Veolia subscription contract found")
 
         try:
             facturation = await self._get(f"abonnements/{cid}/facturation")
         except (WaterAuthError, WaterDriverError):
-            # Refresh contract list from espace-client once in case contract_id changed or session wasn't bound
+            # Re-warm Sirius session via espace-client once and retry the same contract
             contracts = await self.async_list_contracts()
-            if contracts and contracts[0]["id"] != cid:
+            if configured_cid:
+                matched = next((c for c in contracts if c["id"] == configured_cid), None)
+                if matched is None:
+                    raise WaterDriverError(
+                        f"Configured Veolia contract {configured_cid} not found on account"
+                    )
+                meter_id = matched.get("meter_id") or meter_id
+                facturation = await self._get(f"abonnements/{cid}/facturation")
+            elif contracts:
                 cid = contracts[0]["id"]
                 meter_id = contracts[0].get("meter_id") or meter_id
                 facturation = await self._get(f"abonnements/{cid}/facturation")

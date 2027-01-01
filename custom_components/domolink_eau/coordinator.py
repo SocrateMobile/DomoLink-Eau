@@ -109,6 +109,12 @@ class DomoLinkEauCoordinator(DataUpdateCoordinator[WaterSnapshot]):
         """Import daily cumulative m³ (+ EUR cost) statistics into HA Recorder for Energy Dashboard."""
         if self.data is None or not self.data.daily_history:
             return 0
+        if self.data.history_incomplete:
+            _LOGGER.debug(
+                "Skipping manual Recorder statistics import for %s due to incomplete monthly history",
+                self.commune_name,
+            )
+            return 0
         stat_id = f"{DOMAIN}:{self.unique_water_id}_water_index"
         return await async_import_water_statistics(
             self.hass,
@@ -148,6 +154,7 @@ class DomoLinkEauCoordinator(DataUpdateCoordinator[WaterSnapshot]):
                 raise UpdateFailed(f"Portal error on {self.provider}: {err}") from err
 
         history = raw.get("history") or []
+        history_incomplete = bool(raw.get("history_incomplete", False))
         prev_snap = self.data
         has_real_history = any(p.liters > 0 for p in history)
         prev_had_real = bool(prev_snap and any(p.liters > 0 for p in (prev_snap.daily_history or [])))
@@ -160,6 +167,7 @@ class DomoLinkEauCoordinator(DataUpdateCoordinator[WaterSnapshot]):
                 prev_snap.last_reading_date,
             )
             history = list(prev_snap.daily_history)
+            history_incomplete = prev_snap.history_incomplete
             if raw.get("index_m3") is None:
                 raw["index_m3"] = prev_snap.index_m3
             if prev_snap.last_reading_date:
@@ -209,16 +217,16 @@ class DomoLinkEauCoordinator(DataUpdateCoordinator[WaterSnapshot]):
             year_m3=year_m3,
             estimated_month_cost_eur=est_cost,
             daily_history=history,
+            history_incomplete=history_incomplete,
             quality=self._last_quality,
             leak=leak_status,
         )
 
-        history_incomplete = bool(raw.get("history_incomplete", False))
         if (
             bool(opts.get(CONF_AUTO_IMPORT_STATS, DEFAULT_AUTO_IMPORT_STATS))
             and history
             and has_real_history
-            and not history_incomplete
+            and not snap.history_incomplete
         ):
             try:
                 await async_import_water_statistics(
