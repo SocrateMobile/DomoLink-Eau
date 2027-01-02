@@ -16,7 +16,7 @@ from .base import BaseWaterDriver, WaterAuthError, WaterDriverError, safe_float
 
 _LOGGER = logging.getLogger(__name__)
 
-STGS_BASE_URL = "https://www.stgs.fr"
+STGS_BASE_URL = "https://stgs.fr"
 STGS_LOGIN_URL = f"{STGS_BASE_URL}/user/login"
 STGS_DASHBOARD_URL = f"{STGS_BASE_URL}/espace-abonne"
 
@@ -250,13 +250,31 @@ class StgsDriver(BaseWaterDriver):
             async with self._session.get(
                 STGS_LOGIN_URL,
                 headers=self._headers(STGS_BASE_URL),
+                allow_redirects=True,
                 timeout=aiohttp.ClientTimeout(total=20),
             ) as resp:
                 if resp.status >= 400:
                     raise WaterDriverError(f"Portail STGS indisponible (HTTP {resp.status})")
+                landed_login_url = str(resp.url)
                 login_html = await resp.text()
         except aiohttp.ClientError as err:
             raise WaterDriverError(f"Impossible de joindre stgs.fr : {err}") from err
+
+        # Resolve exact form action on canonical host (avoids 301 www.stgs.fr -> stgs.fr dropping POST body)
+        post_url = landed_login_url
+        m_action = re.search(
+            r'<form[^>]+id=["\']user-login-form["\'][^>]*action=["\']([^"\']+)["\']',
+            login_html,
+            re.IGNORECASE,
+        )
+        if not m_action:
+            m_action = re.search(
+                r'<form[^>]+action=["\']([^"\']+)["\'][^>]*id=["\']user-login-form["\']',
+                login_html,
+                re.IGNORECASE,
+            )
+        if m_action:
+            post_url = urljoin(landed_login_url, m_action.group(1))
 
         form_build_id = _extract_login_form_build_id(login_html)
         form_data: dict[str, str] = {
@@ -268,14 +286,18 @@ class StgsDriver(BaseWaterDriver):
         if form_build_id:
             form_data["form_build_id"] = form_build_id
 
+        post_headers = self._headers(landed_login_url)
+        post_headers["Origin"] = STGS_BASE_URL
+
         try:
             async with self._session.post(
-                STGS_LOGIN_URL,
+                post_url,
                 data=form_data,
-                headers=self._headers(STGS_LOGIN_URL),
+                headers=post_headers,
                 allow_redirects=True,
                 timeout=aiohttp.ClientTimeout(total=25),
             ) as resp:
+                post_status = resp.status
                 final_url = str(resp.url)
                 body = await resp.text()
         except aiohttp.ClientError as err:
@@ -290,6 +312,22 @@ class StgsDriver(BaseWaterDriver):
             or final_url.rstrip("/").endswith("/user/login")
         )
         if login_failed:
+            m_err = re.search(
+                r'class=["\'][^"\']*(?:messages--error|alert-danger)[^"\']*["\'][^>]*>(.*?)</div>',
+                body,
+                re.IGNORECASE | re.DOTALL,
+            )
+            err_snippet = ""
+            if m_err:
+                err_snippet = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", m_err.group(1))).strip()[:200]
+            _LOGGER.warning(
+                "DomoLink Eau STGS login rejected (HTTP %s, post_url=%s, final_url=%s, form_build_id=%s, banner=%r)",
+                post_status,
+                post_url,
+                final_url,
+                bool(form_build_id),
+                err_snippet,
+            )
             raise WaterAuthError(
                 "Identifiants refusés par le nouvel espace abonné STGS (stgs.fr/user/login). "
                 "Vérifiez que vous utilisez bien votre compte créé sur le nouvel espace STGS."
